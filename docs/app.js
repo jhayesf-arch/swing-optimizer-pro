@@ -120,6 +120,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const refInput = document.getElementById('ref-input');
     const modelInput = document.getElementById('model-input');
     const dynLabel = document.getElementById('dyn-label');
+    // Swing videos stay in the browser (see video.js); never sent to the server.
+    const videoInput = document.getElementById('video-input');
+    const videoLabel = document.getElementById('video-label');
 
     const uploadSection = document.getElementById('upload-section');
     const resultsSection = document.getElementById('results-section');
@@ -138,6 +141,27 @@ document.addEventListener('DOMContentLoaded', () => {
         ? 'https://swing-optimizer-pro.onrender.com'
         : '';
 
+    // Marks requests as coming from this page (the server's CSRF guard).
+    const API_HEADERS = { 'X-Requested-With': 'biostrike' };
+
+    // User-facing wording. Raw server detail (exceptions, setup hints) stays in
+    // the server log; the report only ever shows these plain sentences.
+    const UPLOAD_FAILED = 'We couldn’t analyze that swing. Make sure it’s the .mot file exported from OpenCap and try again.';
+    const COACH_OFFLINE = 'The AI coach is offline right now. Your report is complete; check back later to ask about it.';
+    // 'high_school' -> 'High school', 'off_target' -> 'Off target'
+    const humanize = k => {
+        const t = String(k || '').replace(/_/g, ' ').trim();
+        return t ? t.charAt(0).toUpperCase() + t.slice(1) : '';
+    };
+    // Who and when the open report is for. Set before renderDashboard by the
+    // demo, history and account code; otherwise "Swing report · today".
+    let reportMeta = { athlete: null, date: null };
+    function reportTitle() {
+        const d = reportMeta.date ? new Date(reportMeta.date) : new Date();
+        const when = d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+        return `${reportMeta.athlete || 'Swing report'} · ${when}`;
+    }
+
     // -----------------------------------------
     // State
     // -----------------------------------------
@@ -148,6 +172,9 @@ document.addEventListener('DOMContentLoaded', () => {
     let analysisViews = [];
     let currentViewFilename = '';
     let droppedTrcFiles = [];   // .trc files dropped together with the .mot files
+    let pendingVideoFiles = []; // swing videos dropped or chosen with the .mot files
+    // The video for the report on screen: { blob, url, offset, onOffset } or null.
+    let currentVideo = null;
     // Free-text caveat about how the swings were captured (equipment, quality).
     // Passed to the coach so it won't compare e.g. dry-stick swings to bat norms.
     let captureNote = null;
@@ -212,6 +239,12 @@ document.addEventListener('DOMContentLoaded', () => {
         if (dynLabel) dynLabel.textContent = parts.join('  ·  ');
     }
     if (refInput) refInput.addEventListener('change', updateDynLabel);
+    function setPendingVideos(list) {
+        pendingVideoFiles = (list || []).filter(f => window.BiostrikeVideo?.isVideo(f));
+        if (videoLabel) videoLabel.textContent = !pendingVideoFiles.length ? ''
+            : pendingVideoFiles.length === 1 ? `Added ${pendingVideoFiles[0].name}` : `Added ${pendingVideoFiles.length} videos`;
+    }
+    if (videoInput) videoInput.addEventListener('change', e => setPendingVideos(Array.from(e.target.files || [])));
     if (modelInput) modelInput.addEventListener('change', updateDynLabel);
 
     // The demo's motion is a real captured swing (joint positions only), so the
@@ -226,8 +259,116 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (bm.ok) DEMO_DIAGNOSIS.bones = { motion: await bm.json(), geometry_url: 'bones/geometry.json' };
             } catch (e) { /* reference pose instead */ }
         }
+        reportMeta = { athlete: 'Sample hitter', date: null };
+        currentVideo = null;
         renderDashboard(DEMO_DIAGNOSIS, 'demo_swing.mot');
     });
+    // ?demo in the URL opens the demo report directly (handy for sharing a link).
+    if (new URLSearchParams(window.location.search).has('demo')) {
+        document.getElementById('load-demo').click();
+    }
+
+    // Dimension tooltips open above their tile, but an open phase's title is
+    // pinned under the nav and drawn on top, so on a phase's first row the
+    // tooltip ended up hidden behind it. Open below when there isn't room.
+    document.addEventListener('mouseover', e => {
+        const tile = e.target.closest?.('.dim-tile');
+        const tip = tile && tile.querySelector('.dim-tooltip');
+        if (!tip) return;
+        const head = tile.closest('.disc')?.querySelector(':scope > .disc-head');
+        const nav = document.querySelector('.globalnav');
+        const ceiling = Math.max(head ? head.getBoundingClientRect().bottom : 0,
+                                 nav ? nav.getBoundingClientRect().bottom : 0);
+        const room = tile.getBoundingClientRect().top - ceiling;
+        tile.classList.toggle('tip-below', room < tip.offsetHeight + 12);
+    });
+
+    // ── Landing page ─────────────────────────────────────────────────────
+    // Every "sample report" button opens the same demo.
+    document.querySelectorAll('.js-demo').forEach(b =>
+        b.addEventListener('click', () => document.getElementById('load-demo').click()));
+
+    // Sections rise in once as they scroll into view.
+    (function landingReveals() {
+        const calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (calm || !('IntersectionObserver' in window)) return;
+        document.documentElement.classList.add('lp-ready');
+        const io = new IntersectionObserver(es => es.forEach(e => {
+            if (e.isIntersecting) { e.target.classList.add('is-in'); io.unobserve(e.target); }
+        }), { threshold: 0.15, rootMargin: '0px 0px -8% 0px' });
+        document.querySelectorAll('.lp-reveal').forEach(el => io.observe(el));
+    })();
+
+    // Hero backdrop: a faint dot texture, and a spray of blue dashes tracing a
+    // bat path through the lower-right corner, drifting slowly along the arc.
+    (function heroField() {
+        const canvas = document.getElementById('hero-field');
+        if (!canvas || !canvas.getContext) return;
+        const ctx = canvas.getContext('2d');
+        const calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        let W = 0, H = 0, specks = [], dashes = [], raf = 0, visible = true;
+        const rand = (a, b) => a + Math.random() * (b - a);
+
+        function build() {
+            const dpr = Math.min(window.devicePixelRatio || 1, 2);
+            W = canvas.clientWidth; H = canvas.clientHeight;
+            canvas.width = W * dpr; canvas.height = H * dpr;
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            specks = Array.from({ length: Math.round(W * H / 5200) }, () => ({ x: rand(0, W), y: rand(0, H), a: rand(0.05, 0.16) }));
+            // Arc: part of an ellipse centred just off the bottom-right corner.
+            const small = W < 700;
+            const arc = small
+                ? { cx: W * 1.1, cy: H * 1.02, rx: W * 0.55, ry: H * 0.24 }   // phones: keep it low, under the buttons
+                : { cx: W * 1.03, cy: H * 1.04, rx: W * 0.24, ry: H * 0.6 };
+            dashes = Array.from({ length: small ? 46 : 80 }, () => {
+                const t = Math.random();                       // position along the arc, 0..1
+                const spread = Math.pow(Math.random(), 1.6);   // most near the line, a few flung out
+                return { t, off: (Math.random() < 0.5 ? -1 : 1) * spread * (small ? 22 : 60), len: rand(3, 9), speed: rand(0.012, 0.03), arc };
+            });
+        }
+        function arcPoint(arc, t) {
+            const ang = Math.PI * (1.02 + t * 0.5);            // sweep from the left side up toward the top
+            const x = arc.cx + arc.rx * Math.cos(ang), y = arc.cy + arc.ry * Math.sin(ang);
+            const tx = -arc.rx * Math.sin(ang), ty = arc.ry * Math.cos(ang);
+            const n = Math.hypot(tx, ty) || 1;
+            return { x, y, tx: tx / n, ty: ty / n };
+        }
+        function draw(dt) {
+            ctx.clearRect(0, 0, W, H);
+            ctx.fillStyle = '#1d1d1f';
+            specks.forEach(p => { ctx.globalAlpha = p.a; ctx.fillRect(p.x, p.y, 1.1, 1.1); });
+            ctx.lineCap = 'round'; ctx.lineWidth = 2.2; ctx.strokeStyle = '#0071e3';
+            dashes.forEach(d => {
+                d.t = (d.t + d.speed * dt) % 1;
+                const p = arcPoint(d.arc, d.t);
+                const x = p.x - p.ty * d.off, y = p.y + p.tx * d.off;   // offset along the normal
+                const fade = Math.sin(Math.PI * d.t);                    // quiet at both ends of the arc
+                ctx.globalAlpha = 0.25 + 0.65 * fade * (1 - Math.abs(d.off) / 80);
+                ctx.beginPath();
+                ctx.moveTo(x - p.tx * d.len / 2, y - p.ty * d.len / 2);
+                ctx.lineTo(x + p.tx * d.len / 2, y + p.ty * d.len / 2);
+                ctx.stroke();
+            });
+            ctx.globalAlpha = 1;
+        }
+        let last = 0;
+        function loop(now) {
+            const dt = last ? Math.min((now - last) / 1000, 0.05) : 0; last = now;
+            draw(dt);
+            raf = visible ? requestAnimationFrame(loop) : 0;
+        }
+        function start() { if (!raf && !calm) { last = 0; raf = requestAnimationFrame(loop); } }
+        build(); draw(0); start();
+        let rt = 0;
+        window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { build(); draw(0); }, 120); });
+        // Only animate while the hero is on screen.
+        if ('IntersectionObserver' in window) {
+            new IntersectionObserver(es => {
+                visible = es[0].isIntersecting;
+                if (visible) { if (canvas.clientWidth !== W || canvas.clientHeight !== H) build(); start(); } else { cancelAnimationFrame(raf); raf = 0; }
+            }).observe(canvas);
+        }
+    })();
     
     document.getElementById('btn-cancel-demo').addEventListener('click', hideDemoModal);
     document.getElementById('btn-run-physics').addEventListener('click', () => {
@@ -251,19 +392,102 @@ document.addEventListener('DOMContentLoaded', () => {
         if (modelInput) modelInput.value = '';
         if (dynLabel) dynLabel.textContent = '';
         droppedTrcFiles = [];
+        if (videoInput) videoInput.value = '';
+        setPendingVideos([]);
         hideViewSelector();
     });
     
     closeToast.addEventListener('click', hideError);
 
-    // Advanced toggle
-    document.getElementById('toggle-advanced').addEventListener('click', () => {
-        const panels = document.getElementById('advanced-panels');
-        const icon = document.getElementById('toggle-icon');
-        const isHidden = panels.classList.contains('hidden');
-        panels.classList.toggle('hidden');
-        icon.classList.toggle('open', isHidden);
+    // -----------------------------------------
+    // Report disclosures: each section folds to one row with a short summary.
+    // Open state is kept by key, so switching between swings in the Viewing
+    // menu (which re-renders the phases) leaves the same sections open.
+    // -----------------------------------------
+    const openDiscs = new Set();
+    function setDisc(disc, open) {
+        const head = disc.querySelector(':scope > .disc-head');
+        const body = disc.querySelector(':scope > .disc-body');
+        if (!head || !body) return;
+        disc.classList.toggle('is-open', open);
+        disc.classList.remove('is-settled');
+        head.setAttribute('aria-expanded', String(open));
+        if (open) body.removeAttribute('inert'); else body.setAttribute('inert', '');
+        if (disc.dataset.disc) open ? openDiscs.add(disc.dataset.disc) : openDiscs.delete(disc.dataset.disc);
+        // Once fully open, let tooltips and hover lifts spill past the clip.
+        const settle = () => { if (disc.classList.contains('is-open')) disc.classList.add('is-settled'); };
+        const calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (open) { if (calm) settle(); else body.addEventListener('transitionend', function te(e) { if (e.target === body) { body.removeEventListener('transitionend', te); settle(); } }); }
+        // The kinematic chart sizes itself to its box; redraw once it has one.
+        if (open && disc.dataset.disc === 'kinematic' && lastKineSeq) requestAnimationFrame(() => drawKine(1));
+        refreshGroupToggles();
+    }
+    function refreshGroupToggles() {
+        document.querySelectorAll('.group-toggle').forEach(btn => {
+            const discs = [...document.querySelectorAll(`#${btn.dataset.group} .disc`)].filter(d => d.offsetParent !== null);
+            btn.hidden = discs.length < 2;
+            btn.textContent = discs.length && discs.every(d => d.classList.contains('is-open')) ? 'Collapse all' : 'Expand all';
+        });
+    }
+    resultsSection.addEventListener('click', (e) => {
+        const head = e.target.closest('.disc-head');
+        if (head && resultsSection.contains(head)) {
+            const disc = head.parentElement;
+            const closing = disc.classList.contains('is-open');
+            // Closing from a stuck title: bring the row back into view first.
+            const stuck = closing && disc.getBoundingClientRect().top < head.getBoundingClientRect().top - 1;
+            if (stuck) disc.scrollIntoView({ block: 'start' });
+            setDisc(disc, !closing);
+            return;
+        }
+        const gt = e.target.closest('.group-toggle');
+        if (gt) {
+            const discs = [...document.querySelectorAll(`#${gt.dataset.group} .disc`)].filter(d => d.offsetParent !== null);
+            const openAll = !discs.every(d => d.classList.contains('is-open'));
+            discs.forEach(d => setDisc(d, openAll));
+        }
     });
+
+    // One-line summaries shown on each folded row.
+    function setSummary(id, html) {
+        const el = document.getElementById(id);
+        if (el) el.innerHTML = html || '';
+    }
+    function updateSummaries(diagnosis) {
+        const m = diagnosis.metrics || {};
+        const ms = diagnosis.mechanics_score;
+        setSummary('sum-mechanics', ms && ms.score != null
+            ? `<span class="sum-num">${ms.score}</span><span class="sum-unit">/100</span>` : '<span class="sum-muted">Not scored</span>');
+
+        const cap = document.querySelector('#kinematic-caption > span');
+        const capTone = cap && (cap.classList.contains('val-good') ? 'good' : cap.classList.contains('val-warn') ? 'warn' : '');
+        setSummary('sum-kinematic', cap
+            ? `<span class="sum-pill ${capTone}">${cap.textContent.replace(/ measured reliably$/, ' unreliable')}</span>` : '');
+
+        const omega = m.peak_pelvis_omega_3d_deg_s;
+        setSummary('sum-pelvis', omega > 0
+            ? `<span class="sum-num">${Math.round(omega)}</span><span class="sum-unit">°/s peak</span>` : '');
+
+        const idHas = m.peak_hip_moment_id_l_Nm > 0 || m.peak_hip_moment_id_r_Nm > 0;
+        const dynShown = document.getElementById('dyn-compare')?.style.display !== 'none';
+        const joint = document.getElementById('joint-empty');
+        if (joint) joint.classList.toggle('hidden', idHas || dynShown);
+        setSummary('sum-joints', idHas
+            ? `<span class="sum-muted">Lead hip</span> <span class="sum-num">${Math.round(m.peak_hip_moment_id_l_Nm)}</span><span class="sum-unit">N·m</span>`
+            : dynShown ? '<span class="sum-muted">OpenSim comparison</span>' : '<span class="sum-muted">Needs a .trc file</span>');
+
+        const nf = (diagnosis.findings || []).length, nr = (diagnosis.recommendations || []).length;
+        setSummary('sum-notes', `<span class="sum-muted">${nf} finding${nf === 1 ? '' : 's'} · ${nr} prescription${nr === 1 ? '' : 's'}</span>`);
+        const na = document.querySelectorAll('#advanced-panels .metric-item').length;
+        setSummary('sum-advanced', `<span class="sum-muted">${na} metrics</span>`);
+        updateHistorySummary();
+        refreshGroupToggles();
+    }
+    function updateHistorySummary() {
+        let n = 0;
+        try { n = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]').length; } catch (e) { /* none */ }
+        setSummary('sum-history', `<span class="sum-muted">${n} swing${n === 1 ? '' : 's'}</span>`);
+    }
 
     // Export the current analysis as a clean, print-ready PDF report.
     document.getElementById('btn-report')?.addEventListener('click', exportReport);
@@ -339,10 +563,10 @@ document.addEventListener('DOMContentLoaded', () => {
           <div class="pr-page">
             <div class="pr-head">
               <div>
-                <div class="pr-brand">Swing Optimizer <span>Pro</span></div>
+                <div class="pr-brand">Biostrike</div>
                 <div class="pr-sub">Baseball Swing Biomechanics Report</div>
               </div>
-              <div class="pr-meta"><div>${date}</div><div>${esc(filename || '')}</div></div>
+              <div class="pr-meta"><div>${date}</div><div>${esc(reportTitle())}</div></div>
             </div>
             <div class="pr-athlete">
               <span><b>Skill:</b> ${esc(skill)}</span>
@@ -365,13 +589,13 @@ document.addEventListener('DOMContentLoaded', () => {
               <div><h3 class="pr-h3">Mechanical Findings</h3><ul>${list(diagnosis.findings)}</ul></div>
               <div><h3 class="pr-h3">Prescriptions</h3><ul>${rxHtml}</ul></div>
             </div>
-            <div class="pr-foot">Generated by Swing Optimizer Pro · For performance training use only — not a medical diagnosis.</div>
+            <div class="pr-foot">Generated by Biostrike · For performance training use only — not a medical diagnosis.</div>
           </div>`;
 
         const host = document.getElementById('print-report');
         host.innerHTML = html;
         const prevTitle = document.title;
-        document.title = 'SwingReport_' + String(filename || 'swing').replace(/\.[^.]+$/, '');
+        document.title = 'Biostrike_' + reportTitle().replace(/[^A-Za-z0-9]+/g, '_');
         window.addEventListener('afterprint', () => { document.title = prevTitle; }, { once: true });
         window.print();
     }
@@ -399,6 +623,61 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
+    // Each view of a batch shows its own swing's video; the average view shows
+    // the first swing, matching the skeleton it replays.
+    function assignViewVideos(data, videoByName) {
+        const firstName = data.swings?.[0]?.name;
+        analysisViews.forEach(v => {
+            const sw = v.id === 'average' ? firstName : data.swings?.find(x => `swing_${x.index}` === v.id)?.name;
+            v.video = sw ? (videoByName(sw) || null) : null;
+        });
+    }
+    // Saved reports keep their videos on this device, keyed by report (and
+    // swing, for a batch), so History can replay them here.
+    const videoKey = (rid, kind, name) => kind === 'batch'
+        ? `${rid}:${window.BiostrikeVideo.stemOf(name)}` : String(rid);
+    function keepVideos(rid, kind, items) {
+        const BV = window.BiostrikeVideo;
+        if (!BV) return;
+        const withVideo = items.filter(it => it.video && it.video.blob);
+        withVideo.forEach(it => {
+            const key = videoKey(rid, kind, it.name);
+            it.video.onOffset = off => BV.setOffset(key, off);
+            BV.saveVideo(key, it.video.blob, it.video.offset);
+        });
+        if (withVideo.length) window.BiostrikeAccount?.markHasVideo(rid);
+    }
+    // Reopen a report saved to the account (called from account.js).
+    async function openSaved(rec, athleteName) {
+        const BV = window.BiostrikeVideo;
+        const load = async name => {
+            if (!BV || !rec.has_local_video) return null;
+            const key = videoKey(rec.id, rec.kind, name);
+            const r = await BV.loadVideo(key);
+            return r ? { blob: r.blob, url: BV.urlFor(r.blob), offset: r.offset, onOffset: off => BV.setOffset(key, off) } : null;
+        };
+        reportMeta = { athlete: athleteName || null, date: rec.created_at };
+        if (rec.kind === 'batch') {
+            const data = rec.payload;
+            const vids = new Map();
+            for (const s of (data.swings || [])) vids.set(s.name, await load(s.name));
+            analysisViews = buildViews(data);
+            assignViewVideos(data, name => vids.get(name));
+            showViewSelector(analysisViews);
+            selectView('average');
+        } else {
+            hideViewSelector();
+            currentVideo = await load(rec.label);
+            renderDashboard(rec.payload, rec.label);
+        }
+    }
+
+    function videoFor(motName, nSwings) {
+        const BV = window.BiostrikeVideo;
+        const blob = BV && BV.pickVideoFor(motName, pendingVideoFiles, nSwings);
+        return blob ? { blob, url: BV.urlFor(blob), offset: 0, onOffset: null } : null;
+    }
+
     async function handleUpload(file) {
         if (!file.name.endsWith('.mot')) {
             showError("Please upload a .mot file");
@@ -422,8 +701,10 @@ document.addEventListener('DOMContentLoaded', () => {
         formData.append('bat_mass_kg', demo.bat_mass_kg);
         formData.append('bat_length_m', demo.bat_length_m);
         if (demo.handedness) formData.append('handedness', demo.handedness);
-        
-        const doUpload = () => fetch(`${API_BASE}/api/analyze/upload`, { method: 'POST', body: formData });
+        const athleteId = window.BiostrikeAccount?.uploadAthleteId();
+        if (athleteId) formData.append('athlete_id', athleteId);
+
+        const doUpload = () => fetch(`${API_BASE}/api/analyze/upload`, { method: 'POST', body: formData, headers: API_HEADERS, credentials: 'same-origin' });
         try {
             let response;
             try {
@@ -435,17 +716,20 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             let data;
             try { data = await response.json(); }
-            catch (_) { throw new Error(`Server error (HTTP ${response.status})`); }
+            catch (_) { throw new Error('bad response'); }
 
             if (data.success) {
                 hideViewSelector();
+                reportMeta = { athlete: window.BiostrikeAccount?.uploadAthleteName() || null, date: null };
+                currentVideo = videoFor(file.name, 1);
+                if (data.report_id) keepVideos(data.report_id, 'single', [{ name: file.name, video: currentVideo }]);
                 renderDashboard(data.data, data.filename);
             } else {
-                showError(data.error || "Analysis failed");
+                showError(data.error || UPLOAD_FAILED);
                 hideLoading();
             }
         } catch (err) {
-            showError("Network error — backend may still be waking up. Please try again in a moment.");
+            showError("We couldn't reach the analysis server. It may be starting up. Please try again in a minute.");
             console.error(err);
             hideLoading();
         }
@@ -457,6 +741,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // The coach only ever explains numbers the physics engine already computed —
     // the current view's report is sent along as grounding on every question.
     let coachEnabled = false;
+    let coachReason = '';
     let coachHistory = [];
     let coachBusy = false;
 
@@ -464,7 +749,10 @@ document.addEventListener('DOMContentLoaded', () => {
         try {
             const s = await fetch(`${API_BASE}/api/coach/status`).then(r => r.json());
             coachEnabled = !!s.enabled;
-        } catch (_) { coachEnabled = false; }
+            coachReason = s.reason || '';
+        } catch (_) { coachEnabled = false; coachReason = ''; }
+        const why = document.getElementById('coach-cta-reason');
+        if (why) why.textContent = coachReason || COACH_OFFLINE;
 
         // Always show the entry points. Hiding them when no key is configured
         // made the feature look missing rather than unconfigured — people went
@@ -484,7 +772,7 @@ document.addEventListener('DOMContentLoaded', () => {
         fab.setAttribute('aria-expanded', String(show));
         if (show) {
             const ctx = document.getElementById('coach-context');
-            if (ctx) ctx.textContent = currentViewFilename || lastAnalysis?.filename || 'Current swing';
+            if (ctx) ctx.textContent = currentViewFilename || reportTitle();
             document.getElementById('coach-question')?.focus();
         }
     }
@@ -505,9 +793,7 @@ document.addEventListener('DOMContentLoaded', () => {
         // Explain the gap rather than doing nothing when a click lands unconfigured.
         if (!coachEnabled) {
             toggleCoach(true);
-            coachAppend('error',
-                'The coach needs an ANTHROPIC_API_KEY set on the server. Set it and restart the backend — '
-                + 'the key stays server-side and is never sent to the browser.');
+            coachAppend('error', coachReason || COACH_OFFLINE);
             return;
         }
         if (!lastAnalysis) { coachAppend('error', 'Run an analysis first.'); return; }
@@ -532,7 +818,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     history: coachHistory.slice(-8),
                 }),
             });
-            if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+            if (!res.ok || !res.body) throw new Error('coach request failed');
 
             // Parse the SSE stream frame by frame.
             const reader = res.body.getReader();
@@ -555,7 +841,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         document.getElementById('coach-log').scrollTop = 1e9;
                     } else if (ev === 'error') {
                         bubble.classList.add('coach-error');
-                        bubble.textContent = data.message || 'Coach unavailable.';
+                        bubble.textContent = data.message || COACH_OFFLINE;
                     }
                 }
             }
@@ -568,7 +854,8 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         } catch (err) {
             bubble.classList.add('coach-error');
-            bubble.textContent = `Coach unavailable: ${err.message}`;
+            console.error(err);
+            bubble.textContent = 'The coach couldn\u2019t answer just now. Try again in a moment.';
         } finally {
             bubble.classList.remove('coach-streaming');
             coachBusy = false;
@@ -619,8 +906,10 @@ document.addEventListener('DOMContentLoaded', () => {
         formData.append('bat_mass_kg', demo.bat_mass_kg);
         formData.append('bat_length_m', demo.bat_length_m);
         if (demo.handedness) formData.append('handedness', demo.handedness);
+        const athleteId = window.BiostrikeAccount?.uploadAthleteId();
+        if (athleteId) formData.append('athlete_id', athleteId);
 
-        const doUpload = () => fetch(`${API_BASE}/api/analyze/batch`, { method: 'POST', body: formData });
+        const doUpload = () => fetch(`${API_BASE}/api/analyze/batch`, { method: 'POST', body: formData, headers: API_HEADERS, credentials: 'same-origin' });
         try {
             let response;
             try { response = await doUpload(); }
@@ -628,10 +917,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
             let data;
             try { data = await response.json(); }
-            catch (_) { throw new Error(`Server error (HTTP ${response.status})`); }
+            catch (_) { throw new Error('bad response'); }
 
             if (!data.success) {
-                showError(data.error || "Analysis failed");
+                showError(data.error || UPLOAD_FAILED);
                 hideLoading();
                 return;
             }
@@ -639,10 +928,15 @@ document.addEventListener('DOMContentLoaded', () => {
                 console.warn('Some swings failed to analyze:', data.errors);
             }
             analysisViews = buildViews(data);
+            reportMeta = { athlete: window.BiostrikeAccount?.uploadAthleteName() || null, date: null };
+            const nSw = (data.swings || []).length;
+            const vids = new Map((data.swings || []).map(x => [x.name, videoFor(x.name, nSw)]));
+            assignViewVideos(data, name => vids.get(name));
+            if (data.report_id) keepVideos(data.report_id, 'batch', [...vids].map(([name, video]) => ({ name, video })));
             showViewSelector(analysisViews);
             selectView('average');
         } catch (err) {
-            showError("Network error — backend may still be waking up. Please try again in a moment.");
+            showError("We couldn't reach the analysis server. It may be starting up. Please try again in a minute.");
             console.error(err);
             hideLoading();
         }
@@ -688,7 +982,7 @@ document.addEventListener('DOMContentLoaded', () => {
         swings.forEach(s => {
             views.push({
                 id: `swing_${s.index}`,
-                label: `Swing ${s.index} — ${s.name}`,
+                label: `Swing ${s.index}`,
                 hint: s.swing_score != null ? `Score ${Math.round(s.swing_score)}` : 'No score',
                 diagnosis: {
                     swing_score: s.swing_score,
@@ -746,6 +1040,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const hint = document.getElementById('view-hint');
         if (hint) hint.textContent = v.hint || '';
         currentViewFilename = v.label;
+        currentVideo = v.video || null;
         renderDashboard(v.diagnosis, v.label);
     }
 
@@ -756,8 +1051,10 @@ document.addEventListener('DOMContentLoaded', () => {
     
     function renderDashboard(diagnosis, filename) {
         hideLoading();
+        document.getElementById('account-section')?.classList.add('hidden');
         uploadSection.classList.add('hidden');
         resultsSection.classList.remove('hidden');
+        window.scrollTo({ top: 0, behavior: 'instant' });
 
         // Remember the latest analysis so the report can be exported to PDF.
         lastAnalysis = { diagnosis, filename };
@@ -787,7 +1084,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         // ---- SWING SCORE HERO ----
-        document.getElementById('filename-display').textContent = filename;
+        document.getElementById('filename-display').textContent = reportTitle();
         const swingScore = diagnosis.swing_score || 0;
         const swingDetail = diagnosis.phase_report?.swing_score_detail || null;
         const effScore = diagnosis.efficiency_score || 0;
@@ -850,11 +1147,11 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         }
         if (basis === 'blended') {
-            if (opLabel) opLabel.textContent = 'Overall Percentile (library + research)';
-            if (note) note.innerHTML = `<span class="val-good">●</span> Blended ranking: <strong>your own library</strong> anchored by research benchmarks (${libDims}/15 metrics use your swings; your data's weight grows as you log more). Grow it with <code>build_cohort.py</code>.`;
+            if (opLabel) opLabel.textContent = 'Overall Percentile (your swings + research)';
+            if (note) note.innerHTML = `<span class="val-good">●</span> Blended ranking: <strong>your own library</strong> anchored by research benchmarks (${libDims} of 15 metrics use your own swings, and they count for more as you log more).`;
         } else {
             if (opLabel) opLabel.textContent = 'Overall Percentile (vs research)';
-            if (note) note.innerHTML = `Percentiles are <strong>research‑guided benchmarks</strong>. Build a library of your own swings (<code>build_cohort.py</code>) and they blend in — weighted by cohort size — to rank against real hitters at your level.`;
+            if (note) note.innerHTML = `Percentiles compare you with <strong>published research benchmarks</strong> for hitters at your level.`;
         }
 
         // Skill badge
@@ -882,7 +1179,8 @@ document.addEventListener('DOMContentLoaded', () => {
         if (diagnosis.phase_report) {
             renderPhaseReport(diagnosis.phase_report);
             renderCoachingFocus(diagnosis.phase_report);
-            setTimeout(() => init3DSkeleton(diagnosis.skeleton_frames, diagnosis.bones), 100);
+            const video = currentVideo;
+            setTimeout(() => init3DSkeleton(diagnosis.skeleton_frames, diagnosis.bones, video), 100);
             attachSkeletonClickHandlers();
         }
         setTimeout(observeReveals, 60);
@@ -1005,12 +1303,9 @@ document.addEventListener('DOMContentLoaded', () => {
         renderDynamicsComparison(diagnosis);
         renderMuscleLoads(diagnosis);
 
-        // Reset advanced panel state
-        document.getElementById('advanced-panels').classList.add('hidden');
-        document.getElementById('toggle-icon').classList.remove('open');
-
         saveToHistory({ filename, date: new Date().toLocaleDateString(), score: swingScore, efficiency: effScore, handSpeed: handSpeed.toFixed(1), skill: skillLabels[skillLevel] || skillLevel });
         renderHistory();
+        updateSummaries(diagnosis);
     }
 
     // -----------------------------------------
@@ -1028,6 +1323,8 @@ document.addEventListener('DOMContentLoaded', () => {
     function renderHistory() {
         const history = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]');
         const panel = document.getElementById('history-panel');
+        // Signed-in users have their saved History page instead.
+        if (window.BiostrikeAccount?.user) { panel.style.display = 'none'; return; }
         if (history.length < 2) { panel.style.display = 'none'; return; }
         panel.style.display = '';
 
@@ -1066,16 +1363,14 @@ document.addEventListener('DOMContentLoaded', () => {
             <table style="width:100%;border-collapse:collapse;">
                 <thead><tr style="color:var(--text-muted,#888);text-align:left;">
                     <th style="padding:4px 8px;">Date</th>
-                    <th style="padding:4px 8px;">File</th>
                     <th style="padding:4px 8px;">Level</th>
                     <th style="padding:4px 8px;">Score</th>
-                    <th style="padding:4px 8px;">Efficiency</th>
+                    <th style="padding:4px 8px;">Mechanics</th>
                     <th style="padding:4px 8px;">Hand Speed</th>
                 </tr></thead>
                 <tbody>${recent.map(h => `
                     <tr>
                         <td style="padding:4px 8px;">${h.date}</td>
-                        <td style="padding:4px 8px;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${h.filename}</td>
                         <td style="padding:4px 8px;">${h.skill}</td>
                         <td style="padding:4px 8px;font-weight:600;">${h.score}</td>
                         <td style="padding:4px 8px;">${h.efficiency}</td>
@@ -1481,9 +1776,21 @@ document.addEventListener('DOMContentLoaded', () => {
                     <div class="priority-body">
                         <div class="priority-title">${esc(p.label)} <span class="priority-pct">${p.percentile}<sup>th</sup> pct</span></div>
                         <div class="priority-cue">${esc(p.cue)}</div>
-                        <div class="priority-drill"><strong>Drill:</strong> ${esc(p.drill)}</div>
-                        <div class="priority-why">${esc(p.why)}</div>
+                        <button class="priority-toggle" type="button" aria-expanded="false">Drill &amp; why</button>
+                        <div class="priority-more" inert>
+                            <div class="priority-more-inner">
+                                <div class="priority-drill"><strong>Drill:</strong> ${esc(p.drill)}</div>
+                                <div class="priority-why">${esc(p.why)}</div>
+                            </div>
+                        </div>
                     </div>`;
+                const tgl = li.querySelector('.priority-toggle');
+                tgl.addEventListener('click', () => {
+                    const open = !li.classList.contains('is-open');
+                    li.classList.toggle('is-open', open);
+                    tgl.setAttribute('aria-expanded', String(open));
+                    li.querySelector('.priority-more').toggleAttribute('inert', !open);
+                });
                 list.appendChild(li);
             });
         }
@@ -1501,20 +1808,40 @@ document.addEventListener('DOMContentLoaded', () => {
             : renderStars(Math.round(phase.avg_stars));
         const badgeClass = badgeCssClass(phase.badge);
         
+        // Folded row: the phase name, then one dot per dimension and a count.
+        const counts = { excellent: 0, satisfactory: 0, off_target: 0, na: 0 };
+        const dots = phase.dimensions.map(d => {
+            if (d.available === false) { counts.na++; return '<i class="sum-dot badge-unavailable"></i>'; }
+            counts[d.badge in counts ? d.badge : 'satisfactory']++;
+            return `<i class="sum-dot ${badgeCssClass(d.badge)}"></i>`;
+        }).join('');
+        const parts = [];
+        if (counts.excellent) parts.push(`${counts.excellent} excellent`);
+        if (counts.satisfactory) parts.push(`${counts.satisfactory} good`);
+        if (counts.off_target) parts.push(`${counts.off_target} off target`);
+        if (counts.na) parts.push(`${counts.na} not measured`);
+        const key = `phase-${PHASE_ORDER[index] || index}`;
+        card.classList.add('disc');
+        card.dataset.disc = key;
         card.innerHTML = `
-            <div class="phase-header">
-                <div class="phase-header-left">
-                    <span class="phase-label">${phase.label}</span>
+            <button class="disc-head" type="button" aria-expanded="false" aria-controls="disc-body-${key}">
+                <span class="disc-title phase-label">${phase.label}</span>
+                <span class="disc-summary"><span class="sum-dots" aria-hidden="true">${dots}</span><span class="sum-muted">${parts.join(' · ')}</span></span>
+                <svg class="disc-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="disc-body" id="disc-body-${key}" inert>
+                <div class="disc-inner">
+                    <div class="phase-avg-stars">${phaseStars}</div>
+                    <div class="phase-dimensions" id="phase-dims-${index}"></div>
                 </div>
-                <div class="phase-avg-stars">${phaseStars}</div>
             </div>
-            <div class="phase-dimensions" id="phase-dims-${index}"></div>
         `;
 
         const dimsContainer = card.querySelector(`#phase-dims-${index}`);
         phase.dimensions.forEach(dim => {
             dimsContainer.appendChild(buildDimTile(dim));
         });
+        if (openDiscs.has(key)) setDisc(card, true);
 
         return card;
     }
@@ -1556,7 +1883,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const blended = (typeof dim.percentile_weight === 'number');
         const pctTitle = blended
-            ? `${dim.percentile}th pct — blend of your library (${dim.percentile_library}th, n=${dim.percentile_n}) and research (${dim.percentile_benchmark}th); ${Math.round(dim.percentile_weight * 100)}% library`
+            ? `${dim.percentile}th percentile. Your past swings: ${dim.percentile_library}th (${dim.percentile_n} swings). Research: ${dim.percentile_benchmark}th.`
             : `${dim.percentile}th percentile — research benchmark estimate`;
         const pctBar = (typeof dim.percentile === 'number')
             ? `<div class="dim-pct" title="${pctTitle}">
@@ -1584,7 +1911,7 @@ document.addEventListener('DOMContentLoaded', () => {
             <div class="dim-badge ${badgeClass}"></div>
             <div class="dim-info">
                 <div class="dim-name">${dim.label}</div>
-                <div class="dim-value">${dim.value} ${dim.unit}</div>
+                <div class="dim-value">${dim.value}${dim.unit ? ' ' + dim.unit : ''}</div>
                 ${UNSCORED_DIMS.has(dim.key) ? '<div class="dim-unavailable-why">Not in the Swing Score: no published batting values</div>' : ''}
                 ${pctBar}
                 ${spread}
@@ -1626,7 +1953,7 @@ document.addEventListener('DOMContentLoaded', () => {
             'satisfactory': 'Good',
             'off_target': 'Off Target',
         };
-        return map[badge] || badge;
+        return map[badge] || humanize(badge);
     }
 
     // -----------------------------------------
@@ -1665,9 +1992,7 @@ document.addEventListener('DOMContentLoaded', () => {
         wrap.style.display = '';
         if (ml.status !== 'ok' || !ml.groups) {
             table.innerHTML = '';
-            notesEl.textContent = ml.status === 'failed'
-                ? 'Muscle loads could not be computed for this capture (' + (ml.reason || 'unknown error') + ').'
-                : (ml.reason || 'Muscle loads withheld for this capture.');
+            notesEl.textContent = ml.reason || 'Muscle loads aren\u2019t available for this swing.';
             return;
         }
         // Rows by muscle group, lead and trail side by side.
@@ -1687,8 +2012,7 @@ document.addEventListener('DOMContentLoaded', () => {
         table.innerHTML = html + '</tbody>';
         const rc = ml.residual_moment_check || {};
         notesEl.textContent = 'Peak activation of the group\'s most active muscle, and the group\'s peak combined force. '
-            + (rc.limit_Nm != null ? `Pelvis residual ${rc.peak_Nm} N·m (limit ${rc.limit_Nm}). ` : '')
-            + (ml.seconds != null ? `Computed in ${ml.seconds} s.` : '');
+            + 'These are experimental estimates.';
     }
 
     function renderDynamicsComparison(diagnosis) {
@@ -1698,9 +2022,9 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!wrap || !table) return;
         const cmp = diagnosis.dynamics_comparison;
         const notes = [];
-        if (diagnosis.dynamics_reference_error) notes.push('Reference not used: ' + diagnosis.dynamics_reference_error);
+        if (diagnosis.dynamics_reference_error) notes.push(diagnosis.dynamics_reference_error);
         const st = diagnosis.opensim_id_status;
-        if (st && st.reason) notes.push('OpenSim: ' + st.reason);
+        if (st && st.reason) notes.push(st.reason);
         if (!cmp || !cmp.rows || !cmp.rows.length) {
             // Still surface why nothing could be compared when the user asked for it.
             if (notes.length && (diagnosis.dynamics_reference_error || (st && st.reliable === false))) {
@@ -1817,6 +2141,9 @@ document.addEventListener('DOMContentLoaded', () => {
             droppedTrcFiles = trcs;
             trcLabel.textContent = trcs.length === 1 ? `Added ${trcs[0].name}` : `Added ${trcs.length} marker files`;
         }
+        // Videos dropped with the motion files are matched to swings by name.
+        const vids = list.filter(f => window.BiostrikeVideo?.isVideo(f));
+        if (vids.length) setPendingVideos(vids);
         pendingUploadFiles = mots;
         showDemoModal();
     }
@@ -1919,9 +2246,17 @@ document.addEventListener('DOMContentLoaded', () => {
     };
     const BAT_TIP = [0.64,1.42,0.30];
 
-    function init3DSkeleton(skeletonFrames, bones) {
+    function init3DSkeleton(skeletonFrames, bones, video) {
         const container = document.getElementById('skeleton-3d');
         if (!container) return;
+        // A new report always opens on the 3-D view; video mode is chosen below.
+        container.hidden = false;
+        const videoEl = document.getElementById('swing-video');
+        if (videoEl) { videoEl.pause(); videoEl.hidden = true; }
+        const syncEl = document.getElementById('replay-sync');
+        if (syncEl) syncEl.hidden = true;
+        const hintEl = document.getElementById('viewport-hint');
+        if (hintEl) hintEl.hidden = false;
         if (typeof THREE === 'undefined') {
             container.innerHTML = '<p class="small text-muted" style="padding:1rem;text-align:center;">3D viewer unavailable — could not load Three.js (check your connection, then reload).</p>';
             return;
@@ -2299,10 +2634,33 @@ document.addEventListener('DOMContentLoaded', () => {
             return box.expandByScalar(0.04);
         }
 
+        // ── Real video ──────────────────────────────────────────────────────
+        // The video runs on the same frames as the stick figure. Frame i shows
+        // at video time frame_times[i] + offset: OpenCap's synced videos start
+        // at capture time zero, so the offset is 0 unless the athlete marks
+        // contact by hand (saved with the report).
+        const vTimes = (stickTrack && skeletonFrames?.frame_times?.length === stickTrack.n)
+            ? skeletonFrames.frame_times
+            : (stickTrack ? Array.from({ length: stickTrack.n }, (_, k) => k / stickTrack.fps) : null);
+        const hasVideo = !!(video && video.url && videoEl && stickTrack && vTimes);
+        let vOffset = hasVideo ? (+video.offset || 0) : 0;
+        let videoHolding = false;
+        const vTime = i => Math.max(0, vTimes[Math.max(0, Math.min(stickTrack.n - 1, i))] + vOffset);
+        function frameAtVideoTime(t) {
+            let best = 0, bestD = Infinity;
+            for (let k = 0; k < stickTrack.n; k++) {
+                const d = Math.abs(vTimes[k] + vOffset - t);
+                if (d < bestD) { bestD = d; best = k; }
+            }
+            return best;
+        }
+        if (hasVideo && videoEl.src !== video.url) { videoEl.src = video.url; videoEl.load(); }
+
         const showFrame = i => {
             if (!track) return;
             current = Math.max(0, Math.min(track.n - 1, Math.round(i)));
-            if (mode === 'bones') { applyBoneFrame(current); render(); }
+            if (mode === 'video') { if (!playing) videoEl.currentTime = vTime(current); }
+            else if (mode === 'bones') { applyBoneFrame(current); render(); }
             else buildSkeleton(getPose(current), hl, hlColor);
             updateReplayUi();
         };
@@ -2312,20 +2670,54 @@ document.addEventListener('DOMContentLoaded', () => {
             speed: document.getElementById('replay-speed'),
             scrub: document.getElementById('replay-scrub'),
             time: document.getElementById('replay-time'),
-            mode: document.getElementById('replay-mode'),
+            view: document.getElementById('replay-view'),
+            mark: document.getElementById('replay-mark'),
         };
         let playing = false, slowmo = true, playHead = contactFrame, lastT = 0, rafReplay = 0, holdUntil = 0;
         function updateReplayUi() {
             if (!ui.wrap || !track) return;
-            ui.scrub.max = String(track.n - 1);
-            ui.scrub.style.setProperty('--contact', `${(track.contact / (track.n - 1)) * 100}%`);
-            ui.scrub.value = String(current);
-            const ms = Math.round((current - track.contact) / track.fps * 1000);
-            ui.time.textContent = current === track.contact ? 'Contact' : (ms < 0 ? `${ms} ms` : `+${ms} ms`);
-            ui.wrap.classList.toggle('at-contact', current === track.contact);
+            const trackEl = ui.scrub.parentElement || ui.scrub;
+            let ms, atContact;
+            if (mode === 'video') {
+                // In video mode the timeline runs in milliseconds of video, not
+                // capture frames, so any moment of the swing can be picked.
+                const t0 = vTime(0), t1 = vTime(track.n - 1), tc = vTime(track.contact);
+                const t = Math.min(t1, Math.max(t0, videoEl.currentTime));
+                ui.scrub.min = String(Math.round(t0 * 1000));
+                ui.scrub.max = String(Math.round(t1 * 1000));
+                ui.scrub.value = String(Math.round(t * 1000));
+                trackEl.style.setProperty('--contact', `${((tc - t0) / Math.max(1e-6, t1 - t0)) * 100}%`);
+                ms = Math.round((t - tc) * 1000);
+                atContact = Math.abs(t - tc) < 0.5 / track.fps;
+            } else {
+                ui.scrub.min = '0';
+                ui.scrub.max = String(track.n - 1);
+                ui.scrub.value = String(current);
+                trackEl.style.setProperty('--contact', `${(track.contact / (track.n - 1)) * 100}%`);
+                ms = Math.round((current - track.contact) / track.fps * 1000);
+                atContact = current === track.contact;
+            }
+            ui.time.textContent = atContact ? 'Contact' : (ms < 0 ? `${ms} ms` : `+${ms} ms`);
+            ui.wrap.classList.toggle('at-contact', atContact);
+        }
+        function tickVideo(t) {
+            // The video is the clock: read its time back into the frame index.
+            if (t < holdUntil) { rafReplay = requestAnimationFrame(tick); return; }
+            if (videoHolding) { videoHolding = false; videoEl.currentTime = vTime(0); videoEl.play().catch(() => {}); }
+            if (videoEl.ended || videoEl.currentTime >= vTime(track.n - 1)) {
+                videoEl.pause();
+                if (autoplayOnce) { autoplayOnce = false; setPlaying(false); showFrame(track.contact); return; }
+                current = track.n - 1; updateReplayUi();
+                holdUntil = t + 500; videoHolding = true;
+            } else {
+                current = frameAtVideoTime(videoEl.currentTime);
+                updateReplayUi();   // every tick, so the handle glides with the video
+            }
+            rafReplay = requestAnimationFrame(tick);
         }
         function tick(t) {
             if (!playing) return;
+            if (mode === 'video') return tickVideo(t);
             const dt = lastT ? (t - lastT) / 1000 : 0; lastT = t;
             if (t < holdUntil) { rafReplay = requestAnimationFrame(tick); return; }
             playHead += dt * track.fps * (slowmo ? 0.25 : 1);
@@ -2341,13 +2733,30 @@ document.addEventListener('DOMContentLoaded', () => {
             if (ui.play) { ui.play.textContent = playing ? 'Pause' : 'Play'; ui.play.setAttribute('aria-pressed', String(playing)); }
             if (ui.wrap) ui.wrap.classList.toggle('is-playing', playing);
             cancelAnimationFrame(rafReplay);
+            if (mode === 'video') {
+                videoHolding = false; holdUntil = 0;
+                if (playing) {
+                    if (current >= track.n - 1) current = 0;
+                    videoEl.playbackRate = slowmo ? 0.25 : 1;
+                    videoEl.currentTime = vTime(current);
+                    videoEl.play().catch(() => setPlaying(false));
+                } else videoEl.pause();
+            }
             if (playing) { lastT = 0; playHead = current >= track.n - 1 ? 0 : current; rafReplay = requestAnimationFrame(tick); }
         }
         function setMode(next) {
             if (next === 'bones' && !(bones && bones.pack)) return;
+            if (next === 'video' && !hasVideo) return;
             const wasPlaying = playing; setPlaying(false);
             mode = next;
-            if (mode === 'bones') {
+            const isVideo = mode === 'video';
+            container.hidden = isVideo;
+            if (videoEl) videoEl.hidden = !isVideo;
+            if (hintEl) hintEl.hidden = isVideo;
+            if (syncEl) syncEl.hidden = !isVideo;
+            if (isVideo) {
+                track = stickTrack;
+            } else if (mode === 'bones') {
                 buildBones(bones.pack);
                 const m = bones.motion;
                 track = { n: m.time.length, contact: m.contact_frame ?? Math.floor(m.time.length / 2), fps: m.fps || 60 };
@@ -2357,14 +2766,25 @@ document.addEventListener('DOMContentLoaded', () => {
                 clearFigure();
             }
             current = Math.min(current, track ? track.n - 1 : 0);
-            if (ui.mode) { ui.mode.textContent = mode === 'bones' ? 'Stick figure' : 'Bones'; ui.mode.setAttribute('aria-pressed', String(mode === 'bones')); }
+            if (ui.view) ui.view.value = mode;
             try { localStorage.setItem('bs_view', mode); } catch (e) { /* preference only */ }
             showFrame(track ? (current || track.contact) : 0);
-            frameCamera();
+            if (!isVideo) frameCamera();
             if (wasPlaying) setPlaying(true);
         }
+        // Show the view switch once there is more than one view to switch between.
+        // Options are added only for views this report has (hidden <option>s
+        // still show in some browsers' menus).
+        function refreshViews() {
+            if (!ui.view) return;
+            const opts = [['stick', 'Stick figure', !!stickTrack], ['bones', 'Skeleton', !!(bones && bones.pack)], ['video', 'Video', hasVideo]]
+                .filter(o => o[2]);
+            ui.view.innerHTML = opts.map(([v, label]) => `<option value="${v}">${label}</option>`).join('');
+            ui.view.value = mode;
+            (ui.view.closest('.replay-select') || ui.view).hidden = opts.length < 2;
+        }
         let autoplayOnce = false;
-        stopReplay(); stopReplay = () => { autoplayOnce = false; setPlaying(false); };
+        stopReplay(); stopReplay = () => { autoplayOnce = false; setPlaying(false); if (videoEl) videoEl.pause(); };
         if (ui.wrap) {
             ui.wrap.hidden = !track;
             ui.play.onclick = () => { autoplayOnce = false; setPlaying(!playing); };
@@ -2372,9 +2792,30 @@ document.addEventListener('DOMContentLoaded', () => {
                 slowmo = !slowmo;
                 ui.speed.textContent = slowmo ? 'Slow-mo' : 'Real time';
                 ui.speed.setAttribute('aria-pressed', String(slowmo));
+                if (mode === 'video') videoEl.playbackRate = slowmo ? 0.25 : 1;
             };
-            ui.scrub.oninput = () => { autoplayOnce = false; setPlaying(false); showFrame(+ui.scrub.value); };
-            if (ui.mode) { ui.mode.hidden = true; ui.mode.onclick = () => setMode(mode === 'bones' ? 'stick' : 'bones'); }
+            ui.scrub.oninput = () => {
+                autoplayOnce = false; setPlaying(false);
+                if (mode === 'video') {
+                    // Seek to the exact millisecond; the nearest capture frame
+                    // follows for the contact marker and label.
+                    videoEl.currentTime = +ui.scrub.value / 1000;
+                    current = frameAtVideoTime(videoEl.currentTime);
+                    updateReplayUi();
+                } else showFrame(+ui.scrub.value);
+            };
+            if (ui.view) ui.view.onchange = () => { autoplayOnce = false; setMode(ui.view.value); };
+            // Line the video up by hand: whatever frame of video is showing now
+            // is the moment of contact.
+            if (ui.mark) ui.mark.onclick = () => {
+                if (mode !== 'video') return;
+                setPlaying(false);
+                vOffset = videoEl.currentTime - vTimes[stickTrack.contact];
+                video.offset = vOffset;
+                current = stickTrack.contact; updateReplayUi();
+                if (typeof video.onOffset === 'function') video.onOffset(vOffset);
+            };
+            refreshViews();
             updateReplayUi();
         }
         // Play the swing once, in slow motion, the first time it comes into view,
@@ -2396,15 +2837,23 @@ document.addEventListener('DOMContentLoaded', () => {
             ready.then(pack => {
                 bones.pack = pack;
                 if (ui.wrap) ui.wrap.hidden = false;
-                if (ui.mode) ui.mode.hidden = false;
+                refreshViews();
                 let pref = 'bones';
                 try { pref = localStorage.getItem('bs_view') || 'bones'; } catch (e) { /* default */ }
-                if (pref === 'bones') setMode('bones');
+                if (pref === 'video' && hasVideo) setMode('video');
+                else if (pref !== 'stick') setMode('bones');
                 armAutoplay();
-            }).catch(err => { console.warn('[skeleton] bone meshes unavailable, keeping the stick figure:', err); armAutoplay(); });
+            }).catch(err => {
+                console.warn('[skeleton] bone meshes unavailable, keeping the stick figure:', err);
+                refreshViews();
+                if (hasVideo && readPref() === 'video') setMode('video');
+                armAutoplay();
+            });
         } else {
+            if (hasVideo && readPref() === 'video') setMode('video');
             armAutoplay();
         }
+        function readPref() { try { return localStorage.getItem('bs_view'); } catch (e) { return null; } }
 
         skeletonScene = {
             buildSkeleton, frames, contactFrame,
@@ -2426,7 +2875,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     for (const [a,b] of hit.bones) { hlBones.add(`${a}|${b}`); hlBones.add(`${b}|${a}`); }
                     skeletonScene.highlight(hlBones, hit.color);
                 }
-                document.getElementById('skeleton-label').textContent = tile.querySelector('.dim-name')?.textContent || key;
+                document.getElementById('skeleton-label').textContent = tile.querySelector('.dim-name')?.textContent || humanize(key);
                 document.getElementById('skeleton-metric-desc').textContent = hit.desc;
                 document.getElementById('skeleton-panel').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
             });
@@ -2468,7 +2917,7 @@ document.addEventListener('DOMContentLoaded', () => {
         document.getElementById('mech-score').textContent = ms.score == null ? '—' : ms.score;
         document.getElementById('mech-basis').textContent = ms.score == null
             ? (ms.note || 'Not enough reliable measurements to give a mechanics score.')
-            : `Based on ${ms.parts_scored} of ${ms.parts_total} parts (${Math.round(ms.coverage * 100)}% of the weight). Ranges for ${String(ms.skill_level || '').replace('_', ' ')}.`;
+            : `Based on ${ms.parts_scored} of ${ms.parts_total} parts (${Math.round(ms.coverage * 100)}% of the weight). Ranges for ${humanize(ms.skill_level || '').toLowerCase()} hitters.`;
         document.getElementById('mech-parts').innerHTML = ms.components.map(c => {
             const scored = c.status === 'scored';
             const tone = !scored ? '' : c.score >= 75 ? 'good' : c.score >= 45 ? 'ok' : 'weak';
@@ -2502,6 +2951,24 @@ document.addEventListener('DOMContentLoaded', () => {
             handedness: document.getElementById('athlete-handedness')?.value || ''
         };
     }
+
+    // What account.js may call. Everything else stays private to this file.
+    window.BiostrikeApp = {
+        API_BASE, API_HEADERS, cssVar, humanize,
+        openSaved,
+        getDemographics,
+        getSkillLevel: () => selectedSkillLevel,
+        setSkillLevel(level) {
+            selectedSkillLevel = level || 'high_school';
+            document.querySelectorAll('.skill-pill').forEach(p => p.classList.toggle('active', p.dataset.level === selectedSkillLevel));
+        },
+        showHome() {
+            stopReplay();
+            resultsSection.classList.add('hidden');
+            uploadSection.classList.remove('hidden');
+        },
+        refreshHistory: () => { try { renderHistory(); } catch (e) { /* no report open */ } },
+    };
     
     function showLoading() { loadingOverlay.classList.remove('hidden'); }
     function hideLoading() { loadingOverlay.classList.add('hidden'); }

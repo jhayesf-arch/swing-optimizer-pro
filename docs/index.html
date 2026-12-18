@@ -2,301 +2,879 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="theme-color" content="#0b1220">
-    <meta name="color-scheme" content="dark">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#f5f5f7">
+    <meta name="color-scheme" content="light">
     <title>Biostrike Swing Optimizer</title>
     <meta name="description" content="Baseball swing biomechanics from motion capture: kinematic sequence, joint loads and a coaching report for each swing.">
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 fill=%22%230b1220%22/%3E%3Crect x=%2213%22 y=%225%22 width=%226%22 height=%2222%22 fill=%22%232f8cff%22/%3E%3C/svg%3E">
+    <link rel="icon" type="image/png" sizes="64x64" href="img/favicon-64.png">
+    <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Condensed:wght@600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="style.css?v=26">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="style.css?v=40">
 </head>
 <body>
     <a class="skip-link" href="#main">Skip to the report</a>
-    <header class="topbar">
-        <a class="wordmark" href="./">Biostrike</a>
-        <span class="topbar-product">Swing Optimizer</span>
-        <span class="topbar-status" id="server-status" data-state="checking" role="status">Connecting to the analysis server</span>
-    </header>
-    
+
+    <!-- Global nav: translucent, always on top -->
+    <nav class="globalnav" aria-label="Biostrike">
+        <div class="globalnav-inner">
+            <a class="wordmark" href="./" aria-label="Biostrike home">
+                <img class="wordmark-mark" src="img/logo.png" width="449" height="379" alt="">
+                <span>Biostrike</span>
+            </a>
+            <div class="nav-links">
+                <a href="#mission">Mission</a>
+                <a href="#how">How it works</a>
+                <a href="#science">The science</a>
+            </div>
+            <a class="btn btn-dark btn-sm nav-cta" href="#analyze">Analyze a swing</a>
+            <!-- Filled by account.js: "Sign in", or History / Profile / Sign out -->
+            <div class="nav-account" id="nav-account"></div>
+        </div>
+    </nav>
+
     <div class="container">
         <main id="main">
-            <!-- ===================== UPLOAD SECTION ===================== -->
-            <section class="upload-section" id="upload-section" aria-labelledby="upload-title">
-                <div class="upload-intro">
-                    <h1 id="upload-title">Read a swing</h1>
-                    <p>Drop the motion files from a capture session and get the kinematic sequence, joint loads and what to work on next.</p>
-                </div>
+            <!-- ===================== LANDING + UPLOAD ===================== -->
+            <section class="landing" id="upload-section" aria-label="Biostrike">
 
-                <div class="upload-zone" id="drop-zone">
-                    <div class="upload-primary">
-                        <p>Drop <strong>.mot</strong> files here, or</p>
-                        <label class="btn btn-primary">
-                            Choose .mot files
-                            <input type="file" id="file-input" accept=".mot" multiple hidden>
-                        </label>
-                        <p class="small">Several swings from one athlete give an averaged profile and swing-to-swing consistency.</p>
+                <!-- Hero -->
+                <header class="lp-hero">
+                    <canvas class="hero-field" id="hero-field" aria-hidden="true"></canvas>
+                    <div class="lp-hero-inner">
+                        <p class="lp-brand">
+                            <img class="wordmark-mark" src="img/logo.png" width="449" height="379" alt="">
+                            Biostrike
+                        </p>
+                        <h1 id="upload-title">Big-league swing science for every young hitter</h1>
+                        <p class="lp-hero-lede">Biostrike turns a few phone videos into the biomechanics a lab would give you: how the body sequences, where power leaks, and exactly what to work on next.</p>
+                        <div class="lp-ctas">
+                            <button class="btn btn-ghost btn-lg" id="load-demo">See a sample report</button>
+                            <a class="btn btn-dark btn-lg" href="#analyze">Analyze a swing
+                                <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg>
+                            </a>
+                        </div>
                     </div>
-                    <div class="upload-extras">
-                        <p class="small">Optional, for more of the report</p>
-                        <label class="btn btn-secondary btn-sm">
-                            Add marker files (.trc)
-                            <input type="file" id="trc-input" accept=".trc" multiple hidden>
-                        </label>
-                        <p class="small" id="trc-label"></p>
-                        <label class="btn btn-secondary btn-sm">
-                            Add a dynamics reference (.json, .sto)
-                            <input type="file" id="ref-input" accept=".json,.sto" multiple hidden>
-                        </label>
-                        <label class="btn btn-secondary btn-sm">
-                            Add the scaled model (.osim)
-                            <input type="file" id="model-input" accept=".osim" hidden>
-                        </label>
-                        <p class="small" id="dyn-label"></p>
-                    </div>
-                </div>
+                </header>
 
-                <div class="upload-demo">
-                    <button class="btn btn-secondary btn-sm" id="load-demo">Open the demo swing</button>
-                    <p class="small">A sample report, so you can see every panel before uploading your own.</p>
-                </div>
+                <!-- Mission -->
+                <section class="lp-section lp-mission" id="mission" aria-labelledby="mission-title">
+                    <p class="lp-kicker lp-reveal">Our mission</p>
+                    <h2 class="lp-statement lp-reveal" id="mission-title">Pro hitters learn from motion-capture labs. Most young players never get near one. <span class="lp-statement-muted">We're changing that, starting with the swing.</span></h2>
+                    <div class="lp-facts">
+                        <div class="lp-fact lp-reveal">
+                            <span class="lp-fact-num">0</span>
+                            <span class="lp-fact-label">Markers or sensors to wear. Capture is markerless, from ordinary phone video.</span>
+                        </div>
+                        <div class="lp-fact lp-reveal">
+                            <span class="lp-fact-num">12</span>
+                            <span class="lp-fact-label">Dimensions of the swing, scored against published ranges for the player's level.</span>
+                        </div>
+                        <div class="lp-fact lp-reveal">
+                            <span class="lp-fact-num">4</span>
+                            <span class="lp-fact-label">Levels calibrated, from youth through high school, college and pro.</span>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- How it works -->
+                <section class="lp-section" id="how" aria-labelledby="how-title">
+                    <p class="lp-kicker lp-reveal">How it works</p>
+                    <h2 class="lp-title lp-reveal" id="how-title">From cage to coaching plan in three steps.</h2>
+                    <ol class="lp-steps">
+                        <li class="lp-step lp-reveal">
+                            <span class="lp-step-num">1</span>
+                            <h3>Record</h3>
+                            <p>Film a few swings with two phones through OpenCap. No lab, no suits, no markers.</p>
+                        </li>
+                        <li class="lp-step lp-reveal">
+                            <span class="lp-step-num">2</span>
+                            <h3>Upload</h3>
+                            <p>Drop the motion files here. Add the marker file and scaled model for joint loads and the full 3-D skeleton.</p>
+                        </li>
+                        <li class="lp-step lp-reveal">
+                            <span class="lp-step-num">3</span>
+                            <h3>Improve</h3>
+                            <p>Get a swing score, the kinematic sequence, and the two or three things to work on, each with a drill.</p>
+                        </li>
+                    </ol>
+                </section>
+
+                <!-- Showcase -->
+                <section class="lp-showcase lp-reveal" aria-labelledby="showcase-title">
+                    <div class="lp-showcase-text">
+                        <p class="lp-kicker">The report</p>
+                        <h2 class="lp-title" id="showcase-title">See the swing the way a lab does.</h2>
+                        <ul class="lp-checks">
+                            <li>The athlete's OpenSim skeleton, replayed in 3-D</li>
+                            <li>Pelvis, torso, arm and hand speeds, in firing order</li>
+                            <li>Hip, knee and ankle loads from the ground up</li>
+                            <li>A ranked list of fixes, each with a drill</li>
+                        </ul>
+                        <button class="btn btn-light js-demo">Open the sample report</button>
+                    </div>
+                    <div class="lp-showcase-media">
+                        <img src="img/swing-skeleton.webp" width="800" height="1480" alt="A hitter's OpenSim skeleton mid-swing, rendered in the Biostrike report" loading="lazy" decoding="async">
+                        <div class="lp-chip lp-chip-score"><span class="lp-chip-num">87</span><span>Swing score</span></div>
+                        <div class="lp-chip lp-chip-seq"><i></i>Proper sequence</div>
+                    </div>
+                </section>
+
+                <!-- Science -->
+                <section class="lp-section" id="science" aria-labelledby="science-title">
+                    <p class="lp-kicker lp-reveal">The science</p>
+                    <h2 class="lp-title lp-reveal" id="science-title">Grounded in research, honest about limits.</h2>
+                    <div class="lp-grid">
+                        <div class="lp-card lp-reveal">
+                            <h3>Published references</h3>
+                            <p>Every scored part cites the biomechanics literature it's measured against, with ranges for the player's level.</p>
+                        </div>
+                        <div class="lp-card lp-reveal">
+                            <h3>Validated where it counts</h3>
+                            <p>Peak pelvis speed is checked against Driveline OpenBiomechanics data, and joint loads against OpenSim.</p>
+                        </div>
+                        <div class="lp-card lp-reveal">
+                            <h3>No guessing</h3>
+                            <p>When a capture can't support a measurement, the report says so and skips it instead of making up a number.</p>
+                        </div>
+                    </div>
+                    <a class="guide-link lp-reveal" href="#/guide">
+                        <span>
+                            <strong>New to swing biomechanics?</strong>
+                            <span>Read the metrics guide: what each number means, in plain baseball terms.</span>
+                        </span>
+                        <span class="chev" aria-hidden="true">›</span>
+                    </a>
+                </section>
+
+                <!-- Analyze: the upload -->
+                <section class="lp-section lp-analyze" id="analyze" aria-labelledby="analyze-title">
+                    <div class="lp-analyze-head lp-reveal">
+                        <p class="lp-kicker">Analyze a swing</p>
+                        <h2 class="lp-title" id="analyze-title">Ready when you are.</h2>
+                        <p class="lp-sub">Drop the motion files from a capture session to get the full report: score, sequence, joint loads and drills.</p>
+                        <span class="topbar-status" id="server-status" data-state="checking" role="status">Connecting to the analysis server</span>
+                    </div>
+
+                    <div class="upload-zone lp-reveal" id="drop-zone">
+                        <div class="upload-primary">
+                            <svg class="upload-glyph" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M24 31V11"/><path d="m16 19 8-8 8 8"/><path d="M10 29v6a4 4 0 0 0 4 4h20a4 4 0 0 0 4-4v-6"/></svg>
+                            <p class="upload-title">Drop <strong>.mot</strong> files here</p>
+                            <p class="small">or</p>
+                            <label class="btn btn-dark">
+                                Choose files
+                                <input type="file" id="file-input" accept=".mot" multiple hidden>
+                            </label>
+                            <p class="small upload-hint">Several swings from one athlete give an averaged profile and swing-to-swing consistency.</p>
+                        </div>
+                        <div class="upload-extras">
+                            <p class="upload-extras-head">Optional, for more of the report</p>
+                            <label class="chip-btn">
+                                <span class="chip-plus" aria-hidden="true">+</span> Swing video <span class="chip-ext">.mp4 · .mov</span>
+                                <input type="file" id="video-input" accept=".mp4,.mov,.m4v,video/mp4,video/quicktime" multiple hidden>
+                            </label>
+                            <label class="chip-btn">
+                                <span class="chip-plus" aria-hidden="true">+</span> Marker files <span class="chip-ext">.trc</span>
+                                <input type="file" id="trc-input" accept=".trc" multiple hidden>
+                            </label>
+                            <label class="chip-btn">
+                                <span class="chip-plus" aria-hidden="true">+</span> Force-plate reference <span class="chip-ext">.json · .sto</span>
+                                <input type="file" id="ref-input" accept=".json,.sto" multiple hidden>
+                            </label>
+                            <label class="chip-btn">
+                                <span class="chip-plus" aria-hidden="true">+</span> Body model <span class="chip-ext">.osim</span>
+                                <input type="file" id="model-input" accept=".osim" hidden>
+                            </label>
+                            <p class="small file-note" id="trc-label"></p>
+                            <p class="small file-note" id="dyn-label"></p>
+                            <p class="small file-note" id="video-label"></p>
+                            <p class="small file-note">Videos stay on this device. They are never uploaded.</p>
+                        </div>
+                    </div>
+                    <p class="lp-analyze-alt lp-reveal">No files yet? <button class="btn-link js-demo">Open the sample report <span class="chev" aria-hidden="true">›</span></button></p>
+                </section>
             </section>
-            
-            <!-- ===================== RESULTS SECTION ===================== -->
+
+            <!-- ===================== RESULTS ===================== -->
             <section class="results-section hidden" id="results-section">
-                <div class="results-actions">
-                    <button class="btn btn-secondary btn-sm" id="btn-back"><svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg> New Analysis</button>
+                <div class="localnav results-actions">
+                    <button class="btn-link" id="btn-back"><span class="chev chev-back" aria-hidden="true">‹</span> New analysis</button>
                     <div class="view-selector hidden" id="view-selector">
                         <label for="swing-view">Viewing</label>
                         <select id="swing-view" class="input-dark"></select>
                         <span class="small text-muted" id="view-hint"></span>
                     </div>
-                    <button class="btn btn-primary btn-sm" id="btn-report"><svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg> Download Report</button>
+                    <button class="btn btn-primary btn-sm" id="btn-report">Download report</button>
                 </div>
+
                 <div class="results-layout">
+                    <!-- Stage: score and skeleton, held in view on wide screens -->
                     <aside class="stage" aria-label="Swing score and skeleton">
-                <!-- SWING SCORE HERO -->
-                <div class="swing-score-hero" id="swing-score-hero">
-                    <div class="hero-left">
-                        <div class="swing-score-ring" id="swing-score-ring">
-                            <svg viewBox="0 0 120 120" class="score-ring-svg">
-                                <circle class="ring-bg" cx="60" cy="60" r="52"/>
-                                <circle class="ring-fill" id="ring-fill" cx="60" cy="60" r="52"
-                                    stroke-dasharray="0 327" stroke-dashoffset="82"/>
-                            </svg>
-                            <div class="score-ring-inner">
-                                <span class="score-number" id="swing-score-number">--</span>
-                                <span class="score-denom">/100</span>
+                        <div class="swing-score-hero" id="swing-score-hero">
+                            <div class="hero-left">
+                                <div class="swing-score-ring" id="swing-score-ring">
+                                    <svg viewBox="0 0 120 120" class="score-ring-svg">
+                                        <circle class="ring-bg" cx="60" cy="60" r="52"/>
+                                        <circle class="ring-fill" id="ring-fill" cx="60" cy="60" r="52"
+                                            stroke-dasharray="0 327" stroke-dashoffset="82"/>
+                                    </svg>
+                                    <div class="score-ring-inner">
+                                        <span class="score-number" id="swing-score-number">--</span>
+                                        <span class="score-denom">/100</span>
+                                    </div>
+                                </div>
+                                <div class="score-meta">
+                                    <div class="score-label-text">Swing Score</div>
+                                    <div class="skill-badge" id="skill-badge-display">High School</div>
+                                    <h2 id="filename-display">Swing report</h2>
+                                </div>
+                            </div>
+                            <div class="hero-right">
+                                <div class="hero-stats">
+                                    <div class="hero-stat">
+                                        <span class="hero-stat-value accent" id="exit-velo-number">--</span>
+                                        <span class="hero-stat-label">Est. hand speed (mph)</span>
+                                    </div>
+                                    <div class="hero-stat">
+                                        <span class="hero-stat-value" id="efficiency-number">--</span>
+                                        <span class="hero-stat-label">Mechanics score</span>
+                                    </div>
+                                    <div class="hero-stat">
+                                        <span class="hero-stat-value" id="overall-pct-number">--</span>
+                                        <span class="hero-stat-label" id="overall-pct-label">Overall Percentile (vs level)</span>
+                                    </div>
+                                </div>
+                                <p id="avg-basis-note" class="small text-muted hero-note hidden"></p>
+                                <p id="pct-basis-note" class="small text-muted hero-note"></p>
+                                <p id="data-warning" class="hidden small hero-note">
+                                    <span class="val-warn">●</span> Exit velocity is theoretically improbable for this athlete's demographics, likely a data artifact in the motion capture file.
+                                </p>
                             </div>
                         </div>
-                        <div class="score-meta">
-                            <div class="score-label-text">Swing Score</div>
-                            <div class="skill-badge" id="skill-badge-display">High School</div>
+
+                        <div class="skeleton-panel" id="skeleton-panel">
+                            <div class="skeleton-stage">
+                                <div id="skeleton-3d" class="skeleton-viewport">
+                                </div>
+                                <video id="swing-video" class="skeleton-viewport swing-video" playsinline muted preload="auto" hidden></video>
+                                <p class="viewport-hint" id="viewport-hint" aria-hidden="true">Drag to turn</p>
+                                <div class="replay" id="replay" hidden>
+                                    <label class="replay-track"><span class="sr-only">Swing timeline</span>
+                                        <input type="range" id="replay-scrub" min="0" max="1" step="1" value="0">
+                                    </label>
+                                    <button class="replay-play" id="replay-play" aria-pressed="false">Play</button>
+                                    <span class="replay-time" id="replay-time" aria-live="off">Contact</span>
+                                    <div class="replay-opts">
+                                        <div class="replay-toggles">
+                                            <button class="seg-btn" id="replay-speed" aria-pressed="true">Slow-mo</button>
+                                        </div>
+                                        <label class="replay-select" hidden>
+                                            <span class="sr-only">View</span>
+                                            <select id="replay-view"><option value="stick">Stick figure</option></select>
+                                        </label>
+                                    </div>
+                                </div>
+                                <div class="replay-sync" id="replay-sync" hidden>
+                                    <span>Video out of step? Pause on the moment of contact, then</span>
+                                    <button class="seg-btn" id="replay-mark">Mark contact here</button>
+                                </div>
+                                <div class="skeleton-caption">
+                                    <p class="small" id="skeleton-label">No metric selected</p>
+                                    <p id="skeleton-metric-desc"></p>
+                                </div>
+                            </div>
                         </div>
-                    </div>
-                    <div class="hero-right">
-                        <h2 id="filename-display">swing_file.mot</h2>
-                        <div class="hero-stats">
-                            <div class="hero-stat">
-                                <span class="hero-stat-value accent" id="exit-velo-number">--</span>
-                                <span class="hero-stat-label">Est. Hand Speed (mph)</span>
-                            </div>
-                            <div class="hero-stat">
-                                <span class="hero-stat-value" id="efficiency-number">--</span>
-                                <span class="hero-stat-label">Mechanics score</span>
-                            </div>
-                            <div class="hero-stat">
-                                <span class="hero-stat-value" id="overall-pct-number">--</span>
-                                <span class="hero-stat-label" id="overall-pct-label">Overall Percentile (vs level)</span>
-                            </div>
-                        </div>
-                        <p id="avg-basis-note" class="small text-muted hidden" style="margin-top:8px;"></p>
-                        <p id="pct-basis-note" class="small text-muted" style="margin-top:8px;"></p>
-                        <p id="data-warning" class="hidden text-muted small" style="margin-top: 12px; max-width: 400px; line-height: 1.4;">
-                            <span class="val-warn" style="font-weight:bold;"><svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg></span> Exit velocity is theoretically improbable for this athlete's demographics, likely a data artifact in the motion capture file.
-                        </p>
-                    </div>
-                </div>
-                <!-- SWING SKELETON PANEL -->
-                <div class="skeleton-panel" id="skeleton-panel">
-                    <h3 class="panel-title">The swing in 3-D <span class="panel-hint">Drag to turn it. Choose a metric to light its body region.</span></h3>
-                    <div class="skeleton-stage">
-                        <div id="skeleton-3d" class="skeleton-viewport"></div>
-                            <div class="replay" id="replay" hidden>
-                                <button class="btn btn-primary btn-sm replay-play" id="replay-play" aria-pressed="false">Play</button>
-                                <label class="replay-track"><span class="sr-only">Swing timeline</span>
-                                    <input type="range" id="replay-scrub" min="0" max="1" step="1" value="0">
-                                </label>
-                                <span class="replay-time" id="replay-time" aria-live="off">Contact</span>
-                                <button class="btn btn-secondary btn-sm" id="replay-speed" aria-pressed="true">Slow-mo</button>
-                                <button class="btn btn-secondary btn-sm" id="replay-mode" aria-pressed="true" hidden>Stick figure</button>
-                            </div>
-                        <div class="skeleton-caption">
-                            <p class="small" id="skeleton-label">No metric selected</p>
-                            <p id="skeleton-metric-desc"></p>
-                        </div>
-                    </div>
-                </div>
                     </aside>
-                    <div class="reading">
-                
-                <!-- MECHANICS SCORE v2 -->
-                <div class="glass-card panel hidden" id="mechanics-panel">
-                    <h3 class="panel-title">Mechanics score <span class="panel-hint">what research says drives bat speed, part by part</span></h3>
-                    <div class="mech-summary">
-                        <span class="mech-big" id="mech-score">—</span>
-                        <p class="small" id="mech-basis"></p>
-                    </div>
-                    <ol class="mech-parts" id="mech-parts"></ol>
-                    <p class="small mech-foot">Each part scores 0–100 on a smooth scale between published reference values for the athlete's level. Parts this capture can't support are skipped, not guessed. A = research-backed, B = research-based with our own definition.</p>
-                </div>
 
-                <!-- COACHING FOCUS: BODY HEATMAP + TOP PRIORITIES -->
-                <div class="glass-card panel mt-3 hidden" id="focus-panel">
-                    <h3 class="panel-title">Coaching Focus <span class="panel-hint">weakest links &amp; where to work</span></h3>
-                    <div class="focus-grid">
-                        <div class="focus-heatmap">
-                            <div id="body-heatmap"></div>
-                            <div class="heatmap-legend">
-                                <span><i class="hm-swatch hm-weak"></i> Needs work</span>
-                                <span><i class="hm-swatch hm-ok"></i> On track</span>
-                                <span><i class="hm-swatch hm-strong"></i> Strength</span>
+                    <!-- Reading column: a short overview, then everything else folded into lists -->
+                    <div class="reading">
+
+                        <div class="card overview hidden" id="focus-panel">
+                            <h3 class="panel-title">What to work on</h3>
+                            <div class="focus-grid">
+                                <div class="focus-priorities">
+                                    <ol id="priorities-list" class="priorities-list"></ol>
+                                </div>
+                                <div class="focus-heatmap">
+                                    <div id="body-heatmap"></div>
+                                    <div class="heatmap-legend">
+                                        <span><i class="hm-swatch hm-weak"></i> Needs work</span>
+                                        <span><i class="hm-swatch hm-ok"></i> On track</span>
+                                        <span><i class="hm-swatch hm-strong"></i> Strength</span>
+                                    </div>
+                                </div>
                             </div>
                         </div>
-                        <div class="focus-priorities">
-                            <div class="focus-priorities-head">Your Top Priorities</div>
-                            <ol id="priorities-list" class="priorities-list"></ol>
+
+                        <div class="card coach-strip" id="coach-cta">
+                            <div class="coach-strip-text">
+                                <h3 class="coach-strip-title">Ask the coach</h3>
+                                <p class="small">Plain-language answers from your measured numbers. It never invents values.</p>
+                            </div>
+                            <div class="coach-suggests" id="coach-cta-chips">
+                                <button class="coach-chip" data-q="What is the single most important thing to work on, and why?">Biggest priority</button>
+                                <button class="coach-chip" data-q="Explain my swing score in plain language. What is driving it?">Explain my score</button>
+                                <button class="coach-chip" data-q="Which of my numbers are strong? Keep it brief.">What am I good at?</button>
+                                <button class="coach-chip" data-q="Which of these measurements should I not trust yet, and why?">What's unreliable?</button>
+                                <button class="coach-chip" data-q="Give me a training plan for the next two weeks based on this report.">Build me a plan</button>
+                            </div>
+                            <p class="small hidden" id="coach-cta-disabled">
+                                <span class="val-warn">●</span> <span id="coach-cta-reason">The coach isn&rsquo;t set up on the server.</span>
+                            </p>
                         </div>
-                    </div>
-                </div>
 
-                <!-- ASK THE COACH (inline entry point, shown once results load) -->
-                <div class="glass-card panel mt-3" id="coach-cta">
-                    <h3 class="panel-title">Ask the Coach <span class="panel-hint">explains your numbers in plain language</span></h3>
-                    <p class="small text-muted" style="margin:-0.3rem 0 0.9rem;max-width:760px;">
-                        Ask anything about this report and get a straight answer grounded in <strong>your measured numbers</strong> —
-                        it explains what the engine computed and never invents values. Hit <strong>Explain</strong> on any metric tile to ask about that one.
-                    </p>
-                    <div class="coach-suggests" id="coach-cta-chips">
-                        <button class="coach-chip" data-q="What is the single most important thing to work on, and why?">Biggest priority</button>
-                        <button class="coach-chip" data-q="Explain my swing score in plain language. What is driving it?">Explain my score</button>
-                        <button class="coach-chip" data-q="Which of my numbers are strong? Keep it brief.">What am I good at?</button>
-                        <button class="coach-chip" data-q="Which of these measurements should I not trust yet, and why?">What's unreliable?</button>
-                        <button class="coach-chip" data-q="Give me a training plan for the next two weeks based on this report.">Build me a plan</button>
-                    </div>
-                    <p class="small hidden" id="coach-cta-disabled" style="margin-top:0.9rem;">
-                        <span class="val-warn">●</span> The coach needs an <code>ANTHROPIC_API_KEY</code> set on the server.
-                        Set it and restart the backend, the key stays server-side and is never sent to the browser.
-                    </p>
-                </div>
+                        <section class="group" aria-labelledby="grp-breakdown-title">
+                            <div class="group-head">
+                                <h3 class="group-title" id="grp-breakdown-title">Breakdown</h3>
+                                <button class="btn-link group-toggle" type="button" data-group="grp-breakdown">Expand all</button>
+                            </div>
+                            <div class="group-card" id="grp-breakdown">
+                            <div class="disc" id="mechanics-panel" data-disc="mechanics">
+                                <button class="disc-head" type="button" aria-expanded="false" aria-controls="disc-body-mechanics">
+                                    <span class="disc-title">Mechanics score</span>
+                                    <span class="disc-summary" id="sum-mechanics"></span>
+                                    <svg class="disc-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                                </button>
+                                <div class="disc-body" id="disc-body-mechanics" inert>
+                                    <div class="disc-inner">
+                                        <div class="mech-summary">
+                                            <span class="mech-big" id="mech-score">—</span>
+                                            <p class="small" id="mech-basis"></p>
+                                        </div>
+                                        <p class="card-lede">What research says drives bat speed, part by part.</p>
+                                        <ol class="mech-parts" id="mech-parts"></ol>
+                                        <p class="small mech-foot">Each part scores 0–100 on a smooth scale between published reference values for the athlete's level. Parts this capture can't support are skipped, not guessed. A = research-backed, B = research-based with our own definition.</p>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="disc" id="kinematic-panel" data-disc="kinematic" style="display:none;">
+                                <button class="disc-head" type="button" aria-expanded="false" aria-controls="disc-body-kinematic">
+                                    <span class="disc-title">Kinematic sequence</span>
+                                    <span class="disc-summary" id="sum-kinematic"></span>
+                                    <svg class="disc-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                                </button>
+                                <div class="disc-body" id="disc-body-kinematic" inert>
+                                    <div class="disc-inner">
+                                        <p class="card-lede">Peak rotational speed of each body segment through the swing. Elite hitters fire <strong>proximal&nbsp;→&nbsp;distal</strong>: pelvis first, then torso, lead arm, and finally the hands, each peaking later and faster than the last.</p>
+                                        <div class="kine-wrap"><canvas id="kinematic-chart"></canvas></div>
+                                        <div id="kinematic-legend" class="kine-legend"></div>
+                                        <div id="kine-timeline" class="kine-timeline"></div>
+                                        <div id="kinematic-caption" class="small kine-caption"></div>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="disc" data-disc="pelvis">
+                                <button class="disc-head" type="button" aria-expanded="false" aria-controls="disc-body-pelvis">
+                                    <span class="disc-title">Pelvis &amp; lower half</span>
+                                    <span class="disc-summary" id="sum-pelvis"></span>
+                                    <svg class="disc-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                                </button>
+                                <div class="disc-body" id="disc-body-pelvis" inert>
+                                    <div class="disc-inner">
+                                        <div class="omega-row" id="pelvis-omega-panel">
+                                            <div>
+                                                <div id="pelvis-omega-value">—</div>
+                                                <div class="small text-muted">Peak pelvis speed, deg/s (3-D)</div>
+                                            </div>
+                                            <p class="small text-muted omega-note">Validated against Driveline OpenBiomechanics: <strong>±7% error</strong> across 5 trials. Drives swing window detection, sequence timing, and rotation range calculations.</p>
+                                        </div>
+                                        <p class="card-lede">The engine driving the sequence. These read most reliably of any group here: the lower half moves slowest, so the markerless capture is cleanest.</p>
+                                        <div class="metrics-grid" id="pelvis-metrics"></div>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="disc" data-disc="joints">
+                                <button class="disc-head" type="button" aria-expanded="false" aria-controls="disc-body-joints">
+                                    <span class="disc-title">Joint loads</span>
+                                    <span class="disc-summary" id="sum-joints"></span>
+                                    <svg class="disc-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                                </button>
+                                <div class="disc-body" id="disc-body-joints" inert>
+                                    <div class="disc-inner">
+                                        <p class="card-lede" id="id-heading">Peak twisting load and force at the hip, knee and ankle of each leg, worked out from how hard you push into the ground. These are the loads your body is <em>actually carrying</em> during the swing.</p>
+                                        <div class="metrics-grid" id="id-metrics"></div>
+                                        <p class="disc-empty hidden" id="joint-empty">Joint loads need the marker file. Add a <strong>.trc</strong> with the <strong>.mot</strong> on a new analysis to see hip, knee and ankle loads.</p>
+                                        <div id="dyn-compare" style="display:none;">
+                                            <h4 class="sub-title">Dynamics comparison</h4>
+                                            <p class="card-lede">The same joint loads calculated in independent ways, as a cross-check. Close agreement means you can trust the numbers more.</p>
+                                            <div class="dyn-table-wrap"><table class="dyn-table" id="dyn-table"></table></div>
+                                            <p class="small text-muted" id="dyn-notes"></p>
+                                        </div>
+                                        <div id="muscle-loads" style="display:none;">
+                                            <h4 class="sub-title">Leg muscle loads <span class="dyn-unit">experimental</span></h4>
+                                            <p class="card-lede">How hard the main leg muscle groups work to produce the joint loads above. Leg muscles only (no trunk or arms). Shown only when the swing data passes its quality checks. An early estimate that hasn&rsquo;t been validated yet.</p>
+                                            <div class="dyn-table-wrap"><table class="dyn-table" id="muscle-table"></table></div>
+                                            <p class="small text-muted" id="muscle-notes"></p>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                            </div>
+                        </section>
 
-                <!-- PELVIS ANGULAR VELOCITY -->
-                <div class="glass-card panel mt-3" id="pelvis-omega-panel">
-                    <h3 class="panel-title">Peak Pelvis Angular Velocity</h3>
-                    <div style="display:flex;align-items:center;gap:2rem;flex-wrap:wrap;">
-                        <div style="text-align:center;">
-                            <div id="pelvis-omega-value" style="font-size:2.2rem;font-weight:700;color:var(--accent);">—</div>
-                            <div class="small text-muted">deg/s (3D magnitude)</div>
-                        </div>
-                        <div style="flex:1;min-width:180px;">
-                            <p class="small text-muted" style="margin:0;">Validated against Driveline OpenBiomechanics: <strong>±7% error</strong> across 5 trials. Drives swing window detection, sequence timing, and rotation range calculations.</p>
-                        </div>
-                    </div>
-                </div>
+                        <section class="group" aria-labelledby="grp-phases-title">
+                            <div class="group-head">
+                                <h3 class="group-title" id="grp-phases-title">Phases</h3>
+                                <button class="btn-link group-toggle" type="button" data-group="grp-phases">Expand all</button>
+                            </div>
+                            <div class="group-card" id="grp-phases">
+                                <div id="phase-cards-grid" class="phase-list"></div>
+                            </div>
+                        </section>
 
-                <!-- KINEMATIC SEQUENCE -->
-                <div class="glass-card panel mt-3" id="kinematic-panel" style="display:none;">
-                    <h3 class="panel-title"><span class="icon"><svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 14l3-4 3 3 4-6"/></svg></span> Kinematic Sequence</h3>
-                    <p class="small text-muted" style="margin-top:-0.4rem;margin-bottom:0.9rem;max-width:680px;">Peak rotational speed of each body segment through the swing. Elite hitters fire <strong>proximal&nbsp;→&nbsp;distal</strong>, pelvis first, then torso, lead arm, and finally the hands, each peaking later and faster than the last.</p>
-                    <div class="kine-wrap">
-                        <canvas id="kinematic-chart"></canvas>
-                    </div>
-                    <div id="kinematic-legend" class="kine-legend"></div>
-                    <div id="kine-timeline" class="kine-timeline"></div>
-                    <div id="kinematic-caption" class="small" style="margin-top:0.6rem;"></div>
+                        <section class="group" aria-labelledby="grp-more-title">
+                            <div class="group-head">
+                                <h3 class="group-title" id="grp-more-title">More</h3>
+                                <button class="btn-link group-toggle" type="button" data-group="grp-more">Expand all</button>
+                            </div>
+                            <div class="group-card" id="grp-more">
+                            <div class="disc" data-disc="notes">
+                                <button class="disc-head" type="button" aria-expanded="false" aria-controls="disc-body-notes">
+                                    <span class="disc-title">Findings &amp; prescriptions</span>
+                                    <span class="disc-summary" id="sum-notes"></span>
+                                    <svg class="disc-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                                </button>
+                                <div class="disc-body" id="disc-body-notes" inert>
+                                    <div class="disc-inner">
+                                        <div class="notes-cols">
+                                            <div>
+                                                <h4 class="notes-head">Mechanical findings</h4>
+                                                <ul class="findings-list" id="findings-list"></ul>
+                                            </div>
+                                            <div>
+                                                <h4 class="notes-head">Prescriptions</h4>
+                                                <ul class="recommendation-list" id="recommendation-list"></ul>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="disc" data-disc="advanced">
+                                <button class="disc-head" type="button" aria-expanded="false" aria-controls="disc-body-advanced">
+                                    <span class="disc-title">Advanced physics</span>
+                                    <span class="disc-summary" id="sum-advanced"></span>
+                                    <svg class="disc-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                                </button>
+                                <div class="disc-body" id="disc-body-advanced" inert>
+                                    <div class="disc-inner">
+                                        <div class="advanced-panels" id="advanced-panels">
+                                            <h4 class="notes-head">Segment velocities &amp; sequence</h4>
+                                            <div class="metrics-grid" id="rotational-metrics"></div>
+                                            <h4 class="notes-head notes-head-gap">Energy transfer &amp; stride</h4>
+                                            <div class="metrics-grid" id="stride-metrics"></div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="disc" id="history-panel" data-disc="history" style="display:none;">
+                                <button class="disc-head" type="button" aria-expanded="false" aria-controls="disc-body-history">
+                                    <span class="disc-title">Session history</span>
+                                    <span class="disc-summary" id="sum-history"></span>
+                                    <svg class="disc-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                                </button>
+                                <div class="disc-body" id="disc-body-history" inert>
+                                    <div class="disc-inner">
+                                        <canvas id="history-chart" height="80"></canvas>
+                                        <div id="history-table"></div>
+                                        <button class="btn-link" id="clear-history">Clear history</button>
+                                    </div>
+                                </div>
+                            </div>
+                            </div>
+                            <p class="ev-legend">
+                                <span class="ev-badge ev-A">A</span> research-backed &nbsp;
+                                <span class="ev-badge ev-B">B</span> literature-based, our definition &nbsp;
+                                <span class="ev-badge ev-C">C</span> our own measure &nbsp;
+                                <span class="ev-warn">!</span> this capture can't support it, hover for why
+                            </p>
+                        </section>
 
-                    <h4 class="panel-title" style="font-size:1rem;margin-top:1.4rem;margin-bottom:0.2rem;">Pelvis &amp; Lower Half</h4>
-                    <p class="small text-muted" style="margin-top:0;margin-bottom:0.8rem;max-width:680px;">The engine driving the sequence above. These read most reliably of any group here, the lower half moves slowest, so the markerless capture is cleanest.</p>
-                    <div class="metrics-grid" id="pelvis-metrics"></div>
-
-                    <h4 class="panel-title" style="font-size:1rem;margin-top:1.4rem;margin-bottom:0.2rem;" id="id-heading">Joint Loads &mdash; Lower Body</h4>
-                    <p class="small text-muted" style="margin-top:0;margin-bottom:0.8rem;max-width:680px;">Peak moment and reaction force at each joint, per leg, from a Newton-Euler chain built up from the ground reaction force. <em>Requires a <strong>.trc</strong> file.</em> These are the loads the body is <em>actually carrying</em>, not just the rotational-inertia term the earlier metrics used.</p>
-                    <div class="metrics-grid" id="id-metrics"></div>
-
-                    <div id="dyn-compare" style="display:none;">
-                        <h4 class="panel-title" style="font-size:1rem;margin-top:1.4rem;margin-bottom:0.2rem;">Dynamics Comparison</h4>
-                        <p class="small text-muted" style="margin-top:0;margin-bottom:0.8rem;max-width:680px;">The same joint loads from independent sources. Our estimate and OpenSim share one ground reaction force, so a gap between them is in the moment math; a force-plate reference measures the ground force itself, so a gap there is in our GRF.</p>
-                        <div class="dyn-table-wrap"><table class="dyn-table" id="dyn-table"></table></div>
-                        <p class="small text-muted" id="dyn-notes" style="margin-top:0.6rem;"></p>
-                    </div>
-
-                    <div id="muscle-loads" style="display:none;">
-                        <h4 class="panel-title" style="font-size:1rem;margin-top:1.4rem;margin-bottom:0.2rem;">Leg Muscle Loads <span class="dyn-unit">experimental</span></h4>
-                        <p class="small text-muted" style="margin-top:0;margin-bottom:0.8rem;max-width:680px;">Static optimization: the OpenSim joint moments split among the model&rsquo;s 80 leg muscles, using the least total effort. The model has no trunk or arm muscles. Shown only when the ground force and pelvis balance pass their checks; not yet validated against force plates or EMG.</p>
-                        <div class="dyn-table-wrap"><table class="dyn-table" id="muscle-table"></table></div>
-                        <p class="small text-muted" id="muscle-notes" style="margin-top:0.6rem;"></p>
-                    </div>
-
-                    <div class="ev-legend">
-                        <span class="ev-badge ev-A">A</span> research-backed &nbsp;
-                        <span class="ev-badge ev-B">B</span> literature-based, our definition &nbsp;
-                        <span class="ev-badge ev-C">C</span> our own measure &nbsp;
-                        <span class="ev-warn">!</span> this capture can't support it, hover for why
-                    </div>
-                </div>
-
-                <!-- 4-PHASE CARDS -->
-                <div class="phase-cards-grid" id="phase-cards-grid">
-                    <!-- Populated by JS -->
-                </div>
-
-                <!-- HISTORY PANEL -->
-                <div class="glass-card panel mt-3" id="history-panel" style="display:none;">
-                    <h3 class="panel-title"><span class="icon"><svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg></span> Session History</h3>
-                    <canvas id="history-chart" height="80" style="width:100%;margin-bottom:1rem;"></canvas>
-                    <div id="history-table" style="font-size:0.82rem;"></div>
-                    <button class="btn btn-secondary btn-sm" id="clear-history" style="margin-top:0.75rem;"><svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg> Clear History</button>
-                </div>
-
-                <!-- FINDINGS & PRESCRIPTIONS -->
-                <div class="grid-layout mt-4">
-                    <div class="glass-card panel anim-slide-up" style="animation-delay: 0.15s">
-                        <h3 class="panel-title"><span class="icon"><svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg></span> Mechanical Findings</h3>
-                        <ul class="findings-list" id="findings-list"></ul>
-                    </div>
-                    <div class="glass-card panel anim-slide-up" style="animation-delay: 0.25s">
-                        <h3 class="panel-title"><span class="icon"><svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M12 11h4"/><path d="M12 16h4"/><path d="M8 11h.01"/><path d="M8 16h.01"/></svg></span> Prescriptions</h3>
-                        <ul class="recommendation-list" id="recommendation-list"></ul>
-                    </div>
-                </div>
-
-                <!-- ADVANCED PHYSICS TOGGLE -->
-                <div class="advanced-toggle mt-4 anim-slide-up" style="animation-delay: 0.35s">
-                    <button class="btn btn-secondary btn-sm" id="toggle-advanced">
-                        <span id="toggle-icon" class="chevron"><svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg></span> Advanced Physics
-                    </button>
-                </div>
-                <div class="advanced-panels hidden" id="advanced-panels">
-                    <div class="grid-layout mt-3">
-                        <div class="glass-card panel">
-                            <h3 class="panel-title"><span class="icon"><svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg></span> Segment Velocities &amp; Sequence</h3>
-                            <div class="metrics-grid" id="rotational-metrics"></div>
-                        </div>
-                        <div class="glass-card panel">
-                            <h3 class="panel-title"><span class="icon"><svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg></span> Energy Transfer &amp; Stride</h3>
-                            <div class="metrics-grid" id="stride-metrics"></div>
-                        </div>
-                    </div>
-                </div>
                     </div>
                 </div>
             </section>
+
+            <!-- ===================== ACCOUNT (account.js) ===================== -->
+            <section class="account-page hidden" id="account-section" aria-label="Account and guide">
+
+                <!-- Sign in / create account -->
+                <div class="account-view hidden" id="view-auth">
+                    <div class="panel auth-card">
+                        <h1 class="account-title" id="auth-title">Sign in</h1>
+                        <p class="modal-lede" id="auth-lede">Save every report and follow each player's progress over time.</p>
+                        <div class="skill-pills auth-tabs" role="tablist" aria-label="Sign in or create an account">
+                            <button class="skill-pill active" type="button" role="tab" data-auth="login" aria-selected="true">Sign in</button>
+                            <button class="skill-pill" type="button" role="tab" data-auth="register" aria-selected="false">Create account</button>
+                        </div>
+                        <form class="auth-form" id="auth-form" novalidate>
+                            <div class="input-group hidden" id="auth-name-group">
+                                <label for="auth-name">Your name</label>
+                                <input id="auth-name" class="input-dark" autocomplete="name" maxlength="80">
+                            </div>
+                            <div class="input-group">
+                                <label for="auth-email">Email</label>
+                                <input id="auth-email" type="email" class="input-dark" autocomplete="email" required>
+                            </div>
+                            <div class="input-group">
+                                <label for="auth-password">Password</label>
+                                <input id="auth-password" type="password" class="input-dark" autocomplete="current-password" minlength="8" required>
+                                <span class="small text-muted hidden" id="auth-pw-hint">At least 8 characters.</span>
+                            </div>
+                            <p class="form-error" id="auth-error" role="alert"></p>
+                            <button class="btn btn-primary btn-lg auth-submit" type="submit" id="auth-submit">Sign in</button>
+                        </form>
+                    </div>
+                </div>
+
+                <!-- Profile: the account and its player profiles -->
+                <div class="account-view hidden" id="view-profile">
+                    <header class="account-head">
+                        <h1 class="account-title">Profile</h1>
+                        <p class="modal-lede">Body and bat details set the targets each report is scored against. Keep them current as players grow.</p>
+                    </header>
+                    <div class="panel account-card">
+                        <div class="form-group-label">Account</div>
+                        <form class="account-row" id="account-form">
+                            <div class="input-group">
+                                <label for="account-name">Name</label>
+                                <input id="account-name" class="input-dark" maxlength="80" required>
+                            </div>
+                            <div class="input-group">
+                                <label for="account-email">Email</label>
+                                <input id="account-email" class="input-dark" disabled>
+                            </div>
+                            <button class="btn btn-ghost btn-sm" type="submit">Save</button>
+                        </form>
+                        <p class="form-error" id="account-error" role="alert"></p>
+                    </div>
+                    <div class="account-subhead">
+                        <h2>Players</h2>
+                        <button class="btn btn-ghost btn-sm" type="button" id="add-athlete">Add player</button>
+                    </div>
+                    <div class="athlete-grid" id="athlete-list"></div>
+                </div>
+
+                <!-- History: saved reports for one player -->
+                <div class="account-view hidden" id="view-history">
+                    <header class="account-head account-head-row">
+                        <div>
+                            <h1 class="account-title">History</h1>
+                            <p class="modal-lede">Every saved report, newest first. Open one to see the full breakdown again.</p>
+                        </div>
+                        <div class="input-group">
+                            <label for="history-athlete">Player</label>
+                            <select id="history-athlete" class="input-dark"></select>
+                        </div>
+                    </header>
+                    <div class="panel account-card">
+                        <canvas id="account-history-chart" height="90" aria-label="Swing score over time"></canvas>
+                        <div id="account-history-list"></div>
+                    </div>
+                </div>
+
+                <!-- Metrics guide: plain-language reading, open to everyone -->
+                <div class="account-view hidden" id="view-guide">
+                    <header class="account-head guide-head">
+                        <p class="lp-kicker">Metrics guide</p>
+                        <h1 class="account-title">What we measure, and why it matters at the plate</h1>
+                        <p class="modal-lede">Every number in a Biostrike report describes one piece of how your body makes bat speed. Here&rsquo;s what each one means, in plain baseball terms.</p>
+                    </header>
+
+                    <nav class="guide-jump" aria-label="Jump to a section">
+                        <button type="button" class="skill-pill" data-jump="guide-chain">The big idea</button>
+                        <button type="button" class="skill-pill" data-jump="guide-headline">Your scores</button>
+                        <button type="button" class="skill-pill" data-jump="guide-balance">Balance</button>
+                        <button type="button" class="skill-pill" data-jump="guide-stride">Stride</button>
+                        <button type="button" class="skill-pill" data-jump="guide-power">Power move</button>
+                        <button type="button" class="skill-pill" data-jump="guide-contact">Contact</button>
+                        <button type="button" class="skill-pill" data-jump="guide-reading">Reading the report</button>
+                    </nav>
+
+                    <section class="panel guide-intro" id="guide-chain" aria-labelledby="guide-chain-title">
+                        <h2 id="guide-chain-title">The big idea: a swing is a chain</h2>
+                        <p>Bat speed doesn&rsquo;t come from the arms. It starts in the ground and travels up the body, each part handing its speed to the next, like cracking a whip:</p>
+                        <ol class="guide-chain" aria-label="The order the body should fire">
+                            <li style="--seg: var(--seg-pelvis)"><strong>Hips</strong><span>the engine</span></li>
+                            <li style="--seg: var(--seg-torso)"><strong>Torso</strong><span>speeds it up</span></li>
+                            <li style="--seg: var(--seg-arm)"><strong>Arms</strong><span>pass it on</span></li>
+                            <li style="--seg: var(--seg-hands)"><strong>Hands &amp; bat</strong><span>fastest of all</span></li>
+                        </ol>
+                        <p>When the order is right and each link is strong, the bat gets the most speed for the least effort. The report breaks the swing into four phases so you can see which link to work on.</p>
+                    </section>
+
+                    <section class="guide-section" id="guide-headline" aria-labelledby="guide-headline-title">
+                        <div class="guide-section-head">
+                            <span class="guide-phase-num" aria-hidden="true">&#9733;</span>
+                            <div>
+                                <h2 id="guide-headline-title">Your scores</h2>
+                                <p>The numbers at the top of every report.</p>
+                            </div>
+                        </div>
+                        <div class="guide-metrics">
+                            <article class="guide-metric">
+                                <h4>Swing Score</h4>
+                                <p>Your overall grade out of 100.</p>
+                                <dl>
+                                    <div><dt>In baseball terms</dt><dd>Built only from the parts of the swing that research links to bat speed and level of play. Parts the capture couldn&rsquo;t measure are left out, never counted against you.</dd></div>
+                                    <div><dt>What good looks like</dt><dd>Going up over time, as you fix the priorities the report gives you.</dd></div>
+                                </dl>
+                            </article>
+                            <article class="guide-metric">
+                                <h4>Mechanics Score</h4>
+                                <p>A grade for five building blocks of the turn: sequence, hip-shoulder separation, how hard the hips drive, the front-leg block, and the stride.</p>
+                                <dl>
+                                    <div><dt>In baseball terms</dt><dd>How well the body is built to make speed, separate from how fast you swung on one day.</dd></div>
+                                    <div><dt>What good looks like</dt><dd>Each part checked against the ranges for your level.</dd></div>
+                                </dl>
+                            </article>
+                            <article class="guide-metric">
+                                <h4>Percentile</h4>
+                                <p>Where you rank against hitters at your level (youth, high school, college or pro).</p>
+                                <dl>
+                                    <div><dt>In baseball terms</dt><dd>50th is average for your level. 80th means better than 4 out of 5 hitters.</dd></div>
+                                    <div><dt>What good looks like</dt><dd>Use it to spot your strengths and your biggest gaps.</dd></div>
+                                </dl>
+                            </article>
+                        </div>
+                    </section>
+
+                    <section class="guide-section" id="guide-balance" aria-labelledby="guide-balance-title">
+                        <div class="guide-section-head">
+                            <span class="guide-phase-num" aria-hidden="true">1</span>
+                            <div>
+                                <h2 id="guide-balance-title">Balance &amp; head movement</h2>
+                                <p>Staying under control so you can see the ball and turn on it.</p>
+                            </div>
+                        </div>
+                        <div class="guide-metrics">
+                            <article class="guide-metric">
+                                <h4>Head Movement: Load &amp; Stride</h4>
+                                <p>How far your head drifts while you load and stride.</p>
+                                <dl>
+                                    <div><dt>In baseball terms</dt><dd>Your eyes are your camera. If the camera moves, the pitch looks faster and is harder to track.</dd></div>
+                                    <div><dt>What good looks like</dt><dd>Your head stays over your back hip while your front foot goes forward.</dd></div>
+                                </dl>
+                            </article>
+                            <article class="guide-metric">
+                                <h4>Head Movement: Swing</h4>
+                                <p>How far your head moves from front-foot landing to contact.</p>
+                                <dl>
+                                    <div><dt>In baseball terms</dt><dd>This is when you're deciding and hitting. The body should turn <em>under</em> a quiet head.</dd></div>
+                                    <div><dt>What good looks like</dt><dd>Very little movement. You stay &ldquo;behind the ball&rdquo;.</dd></div>
+                                </dl>
+                            </article>
+                            <article class="guide-metric">
+                                <h4>Center of Mass at Contact</h4>
+                                <p>Where your body weight sits between your feet when you hit the ball.</p>
+                                <dl>
+                                    <div><dt>In baseball terms</dt><dd>Too far forward is a lunge, with no base to turn on. Too far back is hanging back on the back side.</dd></div>
+                                    <div><dt>What good looks like</dt><dd>Roughly centered between your feet.</dd></div>
+                                </dl>
+                            </article>
+                            <article class="guide-metric">
+                                <h4>Finish Balance</h4>
+                                <p>How much your body is still moving after contact, and whether you have to step out to catch yourself.</p>
+                                <dl>
+                                    <div><dt>In baseball terms</dt><dd>A swing you can hold means you stayed in control the whole way through.</dd></div>
+                                    <div><dt>What good looks like</dt><dd>You can hold your finish. Your back foot pivoting is normal and doesn&rsquo;t count against you.</dd></div>
+                                </dl>
+                            </article>
+                        </div>
+                    </section>
+                    <section class="guide-section" id="guide-stride" aria-labelledby="guide-stride-title">
+                        <div class="guide-section-head">
+                            <span class="guide-phase-num" aria-hidden="true">2</span>
+                            <div>
+                                <h2 id="guide-stride-title">Stride</h2>
+                                <p>Loading up and moving toward the pitch.</p>
+                            </div>
+                        </div>
+                        <div class="guide-metrics">
+                            <article class="guide-metric">
+                                <h4>Negative Move</h4>
+                                <p>A small shift of weight back before you stride forward.</p>
+                                <dl>
+                                    <div><dt>In baseball terms</dt><dd>The &ldquo;gather&rdquo; or load. It sets up everything that follows.</dd></div>
+                                    <div><dt>What good looks like</dt><dd>Controlled. Enough to load, not so much that you sway or drift.</dd></div>
+                                </dl>
+                            </article>
+                            <article class="guide-metric">
+                                <h4>Stride Length</h4>
+                                <p>How wide your feet are at contact, compared with your height, so it&rsquo;s fair for every body size.</p>
+                                <dl>
+                                    <div><dt>In baseball terms</dt><dd>Your base. Rotation needs a stable platform underneath it.</dd></div>
+                                    <div><dt>What good looks like</dt><dd>Wide enough to turn on, not so long that you drop or reach.</dd></div>
+                                </dl>
+                            </article>
+                            <article class="guide-metric">
+                                <h4>Forward Move</h4>
+                                <p>How well your body weight moves toward the pitcher into the swing.</p>
+                                <dl>
+                                    <div><dt>In baseball terms</dt><dd>Momentum you can later turn into rotation.</dd></div>
+                                    <div><dt>What good looks like</dt><dd>A smooth, purposeful move forward, not a lunge.</dd></div>
+                                </dl>
+                            </article>
+                            <article class="guide-metric">
+                                <h4>Torso Coil at Plant</h4>
+                                <p>When your front foot lands, how closed your shoulders still are compared with your hips.</p>
+                                <dl>
+                                    <div><dt>In baseball terms</dt><dd>&ldquo;Landing loaded.&rdquo; Shoulders that stay back can unwind later with more speed.</dd></div>
+                                    <div><dt>What good looks like</dt><dd>Shoulders still closed as the front foot lands.</dd></div>
+                                </dl>
+                            </article>
+                        </div>
+                    </section>
+                    <section class="guide-section" id="guide-power" aria-labelledby="guide-power-title">
+                        <div class="guide-section-head">
+                            <span class="guide-phase-num" aria-hidden="true">3</span>
+                            <div>
+                                <h2 id="guide-power-title">Power move</h2>
+                                <p>The turn, where most of your bat speed is made.</p>
+                            </div>
+                        </div>
+                        <div class="guide-metrics">
+                            <article class="guide-metric">
+                                <h4>Peak Pelvis Speed</h4>
+                                <p>The fastest your hips turn during the swing.</p>
+                                <dl>
+                                    <div><dt>In baseball terms</dt><dd>Your hips are the engine. This is how hard the engine revs.</dd></div>
+                                    <div><dt>What good looks like</dt><dd>Hips fire hard right after the front foot lands.</dd></div>
+                                </dl>
+                            </article>
+                            <article class="guide-metric">
+                                <h4>Peak Torso Speed</h4>
+                                <p>The fastest your chest and shoulders turn.</p>
+                                <dl>
+                                    <div><dt>In baseball terms</dt><dd>Speed built by the hips is passed up and sped up here. This is one of the clearest differences between younger and more advanced hitters.</dd></div>
+                                    <div><dt>What good looks like</dt><dd>Faster than your hips: the chain is speeding up as it goes.</dd></div>
+                                </dl>
+                            </article>
+                            <article class="guide-metric">
+                                <h4>Max Hip-Shoulder Separation</h4>
+                                <p>The biggest gap between where your hips point and where your shoulders point.</p>
+                                <dl>
+                                    <div><dt>In baseball terms</dt><dd>The &ldquo;X-factor&rdquo; stretch, like winding up a rubber band before you let it go.</dd></div>
+                                    <div><dt>What good looks like</dt><dd>Hips open first while the shoulders stay back for a moment.</dd></div>
+                                </dl>
+                            </article>
+                            <article class="guide-metric">
+                                <h4>Pelvis Total Rotation Range</h4>
+                                <p>How far your hips turn from your load to contact.</p>
+                                <dl>
+                                    <div><dt>In baseball terms</dt><dd>A full hip turn gives the swing room to build speed.</dd></div>
+                                    <div><dt>What good looks like</dt><dd>A full, committed turn of the hips.</dd></div>
+                                </dl>
+                            </article>
+                            <article class="guide-metric">
+                                <h4>Upper Torso Total Rotation Range</h4>
+                                <p>How far your shoulders turn from your load to contact.</p>
+                                <dl>
+                                    <div><dt>In baseball terms</dt><dd>The same idea for the upper body: a complete turn through the ball.</dd></div>
+                                    <div><dt>What good looks like</dt><dd>A full turn, finishing after the hips.</dd></div>
+                                </dl>
+                            </article>
+                        </div>
+                    </section>
+                    <section class="guide-section" id="guide-contact" aria-labelledby="guide-contact-title">
+                        <div class="guide-section-head">
+                            <span class="guide-phase-num" aria-hidden="true">4</span>
+                            <div>
+                                <h2 id="guide-contact-title">Contact &amp; follow-through</h2>
+                                <p>Delivering the barrel to the ball.</p>
+                            </div>
+                        </div>
+                        <div class="guide-metrics">
+                            <article class="guide-metric">
+                                <h4>Lead-Leg Block</h4>
+                                <p>How much your front knee straightens between foot landing and contact.</p>
+                                <dl>
+                                    <div><dt>In baseball terms</dt><dd>&ldquo;Posting up&rdquo; or a &ldquo;firm front side&rdquo;. A firm front leg stops your forward move and redirects it into rotation. A soft, bending front knee leaks energy.</dd></div>
+                                    <div><dt>What good looks like</dt><dd>The front leg firms up and straightens into contact.</dd></div>
+                                </dl>
+                            </article>
+                            <article class="guide-metric">
+                                <h4>Sequence Quality</h4>
+                                <p>Whether your body fires in the right order: hips, then torso, then arms, then hands.</p>
+                                <dl>
+                                    <div><dt>In baseball terms</dt><dd>Like cracking a whip. Each part hands its speed to the next and the end moves fastest.</dd></div>
+                                    <div><dt>What good looks like</dt><dd>Hips peak first, then the torso, then the arms and hands.</dd></div>
+                                </dl>
+                            </article>
+                            <article class="guide-metric">
+                                <h4>Hand / Bat Speed</h4>
+                                <p>How fast your hands move the bat through the zone, in mph.</p>
+                                <dl>
+                                    <div><dt>In baseball terms</dt><dd>The closest thing to bat speed, and the most direct link to how hard you can hit the ball.</dd></div>
+                                    <div><dt>What good looks like</dt><dd>Higher is better, compared with hitters at your level.</dd></div>
+                                </dl>
+                            </article>
+                            <article class="guide-metric">
+                                <h4>Pelvis Direction at Contact</h4>
+                                <p>How open your hips are when you hit the ball.</p>
+                                <dl>
+                                    <div><dt>In baseball terms</dt><dd>&ldquo;Clearing the hips&rdquo; makes room for the hands and barrel to come through.</dd></div>
+                                    <div><dt>What good looks like</dt><dd>Hips already open at contact.</dd></div>
+                                </dl>
+                            </article>
+                            <article class="guide-metric">
+                                <h4>Upper Torso Direction at Contact</h4>
+                                <p>How open your shoulders are when you hit the ball.</p>
+                                <dl>
+                                    <div><dt>In baseball terms</dt><dd>Shoulders open, but still trailing the hips slightly, so the swing stays connected.</dd></div>
+                                    <div><dt>What good looks like</dt><dd>Open, but a little behind the hips.</dd></div>
+                                </dl>
+                            </article>
+                            <article class="guide-metric">
+                                <h4>Energy Transfer</h4>
+                                <p>How much of the energy you make reaches your arms and bat.</p>
+                                <dl>
+                                    <div><dt>In baseball terms</dt><dd>The payoff of a good sequence. Our own measure, so it&rsquo;s best for tracking your own progress.</dd></div>
+                                    <div><dt>What good looks like</dt><dd>Going up over time.</dd></div>
+                                </dl>
+                            </article>
+                            <article class="guide-metric">
+                                <h4>Follow-Through Quality</h4>
+                                <p>How smoothly you slow down after contact.</p>
+                                <dl>
+                                    <div><dt>In baseball terms</dt><dd>An abrupt stop usually means energy leaked instead of going into the ball.</dd></div>
+                                    <div><dt>What good looks like</dt><dd>A smooth, full finish.</dd></div>
+                                </dl>
+                            </article>
+                        </div>
+                    </section>
+
+                    <section class="panel guide-intro" id="guide-reading" aria-labelledby="guide-reading-title">
+                        <h2 id="guide-reading-title">Reading your report</h2>
+                        <dl class="guide-reading">
+                            <div><dt>Excellent, Good, Off target</dt><dd>How each measurement compares with the range for your level. Start with the &ldquo;Off target&rdquo; ones; the report lists them as your top priorities, with a drill for each.</dd></div>
+                            <div><dt>The sequence chart</dt><dd>Shows how fast each body part turns through the swing. In a good swing the peaks go in order, hips to torso to arms to hands, and each one is taller than the last.</dd></div>
+                            <div><dt>Not measured</dt><dd>Some captures can&rsquo;t support every measurement (for example, stride needs the marker file). When that happens the report says so and skips it, rather than guessing. It isn&rsquo;t a bad grade.</dd></div>
+                            <div><dt>The A, B and C letters</dt><dd>How well each measurement is backed by research. A is research-backed, B is based on research but defined by us, C is our own measure, best for tracking your own progress. A <strong>!</strong> means this capture can&rsquo;t fully support that number.</dd></div>
+                            <div><dt>Joint and muscle loads</dt><dd>Optional, early estimates of the forces at the hips, knees and ankles. Use them for training ideas, not as medical advice.</dd></div>
+                        </dl>
+                        <p class="small text-muted">Biostrike is for performance training. It isn&rsquo;t a medical tool. If something hurts, talk to a coach, trainer or doctor.</p>
+                        <div class="guide-cta">
+                            <a class="btn btn-primary" href="#analyze" data-act="analyze">Analyze a swing</a>
+                            <button class="btn btn-ghost js-demo" type="button">See a sample report</button>
+                        </div>
+                    </section>
+                </div>
+            </section>
         </main>
+
+        <footer class="site-foot">
+            <div class="site-foot-inner">
+                <span class="wordmark wordmark-sm">
+                    <img class="wordmark-mark" src="img/logo.png" width="449" height="379" alt="">
+                    Biostrike
+                </span>
+                <a class="foot-link" href="#/guide">Metrics guide</a>
+                <p>Swing science for young hitters. Motion capture from OpenCap, 3-D skeleton from OpenSim.</p>
+            </div>
+        </footer>
     </div>
 
-    <!-- Loading Overlay -->
     <!-- ===================== COACH ===================== -->
     <div class="coach-dock hidden" id="coach-dock">
         <button class="coach-fab" id="coach-fab" aria-expanded="false" aria-controls="coach-panel">
@@ -315,7 +893,7 @@
 
             <div class="coach-log" id="coach-log">
                 <div class="coach-empty" id="coach-empty">
-                    <p>Ask about anything in your report, it only answers from your measured numbers.</p>
+                    <p>Ask about anything in your report. It only answers from your measured numbers.</p>
                     <div class="coach-suggests">
                         <button class="coach-chip" data-q="What is the single most important thing to work on, and why?">Biggest priority</button>
                         <button class="coach-chip" data-q="Explain my swing score in plain language. What is driving it?">Explain my score</button>
@@ -328,46 +906,60 @@
             <form class="coach-input" id="coach-form">
                 <input type="text" id="coach-question" placeholder="Ask about your swing…" autocomplete="off" maxlength="1000">
                 <button type="submit" id="coach-send" aria-label="Send">
-                    <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>
+                    <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
                 </button>
             </form>
-            <p class="coach-foot">Explains your computed report, it never calculates the numbers itself.</p>
+            <p class="coach-foot">Explains your computed report; it never calculates the numbers itself.</p>
         </section>
     </div>
 
+    <!-- Loading -->
     <div class="loading-overlay hidden" id="loading-overlay" role="status" aria-live="polite">
         <div class="spinner-container">
-            <div class="spinner"></div>
-            <h3>Running Biomechanical Analysis...</h3>
-            <p class="text-muted">Computing 12-Dimension Report...</p>
+            <div class="spinner" aria-hidden="true"></div>
+            <h3>Analyzing the swing</h3>
+            <p class="text-muted">Building the kinematic sequence, joint loads and phase report.</p>
         </div>
     </div>
-    
-    <!-- Demographics / Skill Level Modal -->
+
+    <!-- Athlete sheet -->
     <div class="modal-overlay hidden" id="demo-modal">
-        <div class="glass-card modal-content" style="max-width: 460px; text-align: center;">
-            <h2 style="margin-bottom: 0;">Configure Athlete</h2>
-            <p class="small mb-4" style="margin-top: 0.25rem;">Physics algorithms and dimension thresholds are calibrated by skill level and body metrics.</p>
-            
+        <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+            <h2 id="modal-title">About the athlete.</h2>
+            <p class="modal-lede">Thresholds and physics are calibrated to skill level and body size.</p>
+
+            <!-- Signed in: which player this is, filled in from their profile -->
+            <div class="modal-athlete hidden" id="modal-athlete-row">
+                <div class="form-group-label">Player</div>
+                <div class="modal-inputs">
+                    <div class="input-group input-wide">
+                        <label for="modal-athlete">Save this report to</label>
+                        <select id="modal-athlete" class="input-dark"></select>
+                    </div>
+                </div>
+                <label class="check-row"><input type="checkbox" id="modal-save-profile"> Update this player's profile with the numbers below</label>
+            </div>
+
+            <div class="form-group-label">Body</div>
             <div class="modal-inputs">
                 <div class="input-group">
-                    <label>Height (ft)</label>
+                    <label for="height-ft">Height (ft)</label>
                     <input type="number" id="height-ft" value="6" min="4" max="7" class="input-dark">
                 </div>
                 <div class="input-group">
-                    <label>Inches (in)</label>
+                    <label for="height-in">Inches</label>
                     <input type="number" id="height-in" value="0" min="0" max="11" class="input-dark">
                 </div>
                 <div class="input-group">
-                    <label>Weight (lbs)</label>
+                    <label for="weight-lbs">Weight (lbs)</label>
                     <input type="number" id="weight-lbs" value="180" min="50" max="350" step="5" class="input-dark">
                 </div>
                 <div class="input-group">
-                    <label>Age</label>
+                    <label for="athlete-age">Age</label>
                     <input type="number" id="athlete-age" value="20" min="8" max="50" class="input-dark">
                 </div>
-                <div class="input-group">
-                    <label>Bats <span class="small text-muted">(sets the lead leg)</span></label>
+                <div class="input-group input-wide">
+                    <label for="athlete-handedness">Bats <span class="text-muted">(sets the lead leg)</span></label>
                     <select id="athlete-handedness" class="input-dark">
                         <option value="right" selected>Right-handed</option>
                         <option value="left">Left-handed</option>
@@ -376,37 +968,36 @@
                 </div>
             </div>
 
-            <p class="small" style="margin: 1rem 0 0.5rem; font-weight: 600; color: var(--accent);"> Bat Equipment</p>
+            <div class="form-group-label">Bat</div>
             <div class="modal-inputs">
                 <div class="input-group">
-                    <label>Bat Weight (oz)</label>
+                    <label for="bat-weight-oz">Weight (oz)</label>
                     <input type="number" id="bat-weight-oz" value="31" min="20" max="40" step="0.5" class="input-dark">
                 </div>
                 <div class="input-group">
-                    <label>Bat Length (in)</label>
+                    <label for="bat-length-in">Length (in)</label>
                     <input type="number" id="bat-length-in" value="34" min="26" max="36" step="0.5" class="input-dark">
                 </div>
             </div>
 
-            <!-- Skill Level Selector -->
-            <div class="skill-selector mt-3">
-                <label class="skill-selector-label">Skill Level</label>
-                <div class="skill-pills" id="skill-pills">
+            <div class="skill-selector">
+                <div class="form-group-label skill-selector-label">Skill level</div>
+                <div class="skill-pills" id="skill-pills" role="group" aria-label="Skill level">
                     <button class="skill-pill" data-level="youth">Youth</button>
                     <button class="skill-pill active" data-level="high_school">High School</button>
                     <button class="skill-pill" data-level="college">College</button>
-                    <button class="skill-pill" data-level="professional">Professional</button>
+                    <button class="skill-pill" data-level="professional">Pro</button>
                 </div>
             </div>
-            
-            <div style="display: flex; gap: 1rem; justify-content: center; margin-top: 1.5rem;">
+
+            <div class="modal-actions">
                 <button class="btn btn-secondary" id="btn-cancel-demo">Cancel</button>
-                <button class="btn btn-primary" id="btn-run-physics"><svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg> Analyze Swing</button>
+                <button class="btn btn-primary" id="btn-run-physics">Analyze swing</button>
             </div>
         </div>
     </div>
 
-    <!-- Error Toast -->
+    <!-- Error toast -->
     <div class="error-toast" id="error-toast" role="alert" aria-live="assertive">
         <span id="error-message">Error message</span>
         <button id="close-toast" aria-label="Dismiss error">&times;</button>
@@ -416,6 +1007,8 @@
     <div id="print-report" aria-hidden="true"></div>
 
     <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
-    <script src="app.js?v=31"></script>
+    <script src="video.js?v=2"></script>
+    <script src="app.js?v=43"></script>
+    <script src="account.js?v=3"></script>
 </body>
 </html>

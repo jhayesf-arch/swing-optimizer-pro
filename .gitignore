@@ -48,3 +48,6 @@ backend/athletes.json
 *.log
 .claude/
 .gemini/
+
+# Accounts database (SQLite default) — holds athlete data
+backend/data/

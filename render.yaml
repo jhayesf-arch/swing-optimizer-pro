@@ -7,3 +7,7 @@ services:
     envVars:
       - key: PYTHON_VERSION
         value: 3.11.0
+      # Accounts need a database that survives deploys (Render's free disk is
+      # wiped). Set this to a hosted Postgres URL in the Render dashboard.
+      - key: DATABASE_URL
+        sync: false
