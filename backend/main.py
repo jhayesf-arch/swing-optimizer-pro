@@ -44,8 +44,8 @@ def _too_large_response():
         "success": False, "error": f"That file is too large (limit {MAX_UPLOAD_MB:.0f} MB)."})
 
 # Explicit origins: credentials (the sign-in cookie) can't be combined with "*".
-# Accounts work same-origin (localhost, the Render site). The GitHub Pages copy
-# is a guest front: it can analyze, but the cookie stays on the API's own site.
+# Same-origin pages (localhost, the Render site) sign in with the cookie; the
+# GitHub Pages copy signs in with a bearer token instead (see auth.py).
 CORS_ORIGINS = [o.strip() for o in os.environ.get(
     "CORS_ORIGINS",
     "http://localhost:8000,http://127.0.0.1:8000,https://jhayesf-arch.github.io",
@@ -55,7 +55,7 @@ app.add_middleware(
     allow_origins=CORS_ORIGINS,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-    allow_headers=["Content-Type", "X-Requested-With"],
+    allow_headers=["Content-Type", "X-Requested-With", "Authorization", "X-Auth-Mode"],
 )
 app.include_router(auth.router)
 app.include_router(accounts.router)

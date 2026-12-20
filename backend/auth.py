@@ -8,6 +8,11 @@
   sets X-Forwarded-Proto).
 - Writes also require an X-Requested-With header, which a plain cross-site
   form can't set: a second CSRF guard on top of SameSite.
+- The GitHub Pages copy of the site is on another domain, where Safari and
+  other browsers block the API's cookie. It asks for the token in the response
+  instead (X-Auth-Mode: token) and sends it back as Authorization: Bearer. A
+  header the page sets itself can't be forged by another site, so these
+  requests need no CSRF guard beyond it.
 - Sign-in failures are rate-limited per IP and per email, in memory. Fine for
   one server process; move it to the database or Redis when scaling out.
 """
@@ -32,6 +37,7 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 COOKIE = "bs_session"
 SESSION_DAYS = 30
 CSRF_HEADER = "x-requested-with"
+TOKEN_MODE_HEADER = "x-auth-mode"
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 MIN_PASSWORD = 8
 
@@ -88,8 +94,26 @@ def _start_session(db: Session, user: User, request: Request, response: Response
     db.add(AuthSession(token_hash=_hash_token(token), user_id=user.id,
                        expires_at=utcnow() + dt.timedelta(days=SESSION_DAYS)))
     db.commit()
+    if request.headers.get(TOKEN_MODE_HEADER) == "token":
+        return token          # cross-site page: it keeps the token itself
     response.set_cookie(COOKIE, token, max_age=SESSION_DAYS * 86400, httponly=True,
                         samesite="lax", secure=_is_https(request), path="/")
+    return None
+
+
+def _request_token(request: Request):
+    """The session token from Authorization: Bearer, else the cookie."""
+    h = request.headers.get("authorization", "")
+    if h[:7].lower() == "bearer " and h[7:].strip():
+        return h[7:].strip()
+    return request.cookies.get(COOKIE)
+
+
+def _login_response(user: User, token):
+    out = {"user": user_json(user)}
+    if token:
+        out["token"] = token
+    return out
 
 
 def user_json(user: User):
@@ -98,7 +122,7 @@ def user_json(user: User):
 
 # ── dependencies used by other routers ───────────────────────────────────────
 def optional_user(request: Request, db: Session = Depends(get_db)):
-    token = request.cookies.get(COOKIE)
+    token = _request_token(request)
     if not token:
         return None
     sess = db.get(AuthSession, _hash_token(token))
@@ -151,8 +175,7 @@ def register(body: RegisterIn, request: Request, response: Response,
     # Coaches and parents add more from the Profile page.
     db.add(Athlete(user_id=user.id, name=user.display_name))
     db.commit()
-    _start_session(db, user, request, response)
-    return {"user": user_json(user)}
+    return _login_response(user, _start_session(db, user, request, response))
 
 
 @router.post("/login", dependencies=[Depends(require_csrf_header)])
@@ -174,13 +197,12 @@ def login(body: LoginIn, request: Request, response: Response, db: Session = Dep
     if _hasher.check_needs_rehash(user.password_hash):
         user.password_hash = _hasher.hash(body.password)
         db.commit()
-    _start_session(db, user, request, response)
-    return {"user": user_json(user)}
+    return _login_response(user, _start_session(db, user, request, response))
 
 
 @router.post("/logout", dependencies=[Depends(require_csrf_header)])
 def logout(request: Request, response: Response, db: Session = Depends(get_db)):
-    token = request.cookies.get(COOKIE)
+    token = _request_token(request)
     if token:
         db.execute(delete(AuthSession).where(AuthSession.token_hash == _hash_token(token)))
         db.commit()

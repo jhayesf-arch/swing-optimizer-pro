@@ -143,6 +143,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Marks requests as coming from this page (the server's CSRF guard).
     const API_HEADERS = { 'X-Requested-With': 'biostrike' };
+    // Plus the sign-in token on the GitHub Pages copy (account.js), so analyses
+    // there are saved to the signed-in athlete's history too.
+    const uploadHeaders = () => window.BiostrikeAccount?.authHeaders?.() || API_HEADERS;
 
     // User-facing wording. Raw server detail (exceptions, setup hints) stays in
     // the server log; the report only ever shows these plain sentences.
@@ -833,7 +836,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const athleteId = window.BiostrikeAccount?.uploadAthleteId();
         if (athleteId) formData.append('athlete_id', athleteId);
 
-        const doUpload = () => fetch(`${API_BASE}/api/analyze/upload`, { method: 'POST', body: formData, headers: API_HEADERS, credentials: 'same-origin' });
+        const doUpload = () => fetch(`${API_BASE}/api/analyze/upload`, { method: 'POST', body: formData, headers: uploadHeaders(), credentials: 'same-origin' });
         try {
             let response;
             try {
@@ -1038,7 +1041,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const athleteId = window.BiostrikeAccount?.uploadAthleteId();
         if (athleteId) formData.append('athlete_id', athleteId);
 
-        const doUpload = () => fetch(`${API_BASE}/api/analyze/batch`, { method: 'POST', body: formData, headers: API_HEADERS, credentials: 'same-origin' });
+        const doUpload = () => fetch(`${API_BASE}/api/analyze/batch`, { method: 'POST', body: formData, headers: uploadHeaders(), credentials: 'same-origin' });
         try {
             let response;
             try { response = await doUpload(); }

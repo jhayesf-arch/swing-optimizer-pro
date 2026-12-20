@@ -2,9 +2,10 @@
 //
 // Pages live under "#/" hashes (#/login, #/profile, #/history, #/report/12) so
 // they never clash with the landing page's section anchors (#mission, #how).
-// The sign-in cookie is HttpOnly: this file never sees it, it just calls the
-// API with credentials. Accounts work where the page and API share an origin
-// (localhost, the Render site); the GitHub Pages copy links there to sign in.
+// Where the page and API share an origin (localhost, the Render site) sign-in
+// is an HttpOnly cookie this file never sees. The GitHub Pages copy is on
+// another domain, where browsers block that cookie, so it keeps the session
+// token in localStorage and sends it as Authorization: Bearer.
 (function () {
     'use strict';
 
@@ -15,6 +16,16 @@
     const API_BASE = window.location.hostname.includes('github.io') ? 'https://swing-optimizer-pro.onrender.com' : '';
     const CROSS_ORIGIN = !!API_BASE;
     const HEADERS = { 'X-Requested-With': 'biostrike' };
+    const TOKEN_KEY = 'bs_token';
+    const token = {
+        get() { try { return localStorage.getItem(TOKEN_KEY); } catch (e) { return null; } },
+        set(t) { try { t ? localStorage.setItem(TOKEN_KEY, t) : localStorage.removeItem(TOKEN_KEY); } catch (e) { /* private mode */ } },
+    };
+    function authHeaders() {
+        if (!CROSS_ORIGIN) return HEADERS;
+        const t = token.get();
+        return { ...HEADERS, 'X-Auth-Mode': 'token', ...(t ? { Authorization: `Bearer ${t}` } : {}) };
+    }
     const SKILLS = { youth: 'Youth', high_school: 'High school', college: 'College', professional: 'Pro' };
 
     const state = { user: null, athletes: [], athleteId: null, reports: [] };
@@ -30,7 +41,7 @@
         try {
             r = await fetch(API_BASE + path, {
                 method, credentials: 'same-origin', body: body ? JSON.stringify(body) : undefined,
-                headers: body ? { ...HEADERS, 'Content-Type': 'application/json' } : HEADERS,
+                headers: body ? { ...authHeaders(), 'Content-Type': 'application/json' } : authHeaders(),
             });
         } catch (e) {
             throw new Error('We couldn’t reach the server. Check your connection and try again.');
@@ -81,8 +92,7 @@
         if (!nav) return;
         const here = location.hash;
         if (!state.user) {
-            const href = CROSS_ORIGIN ? `${API_BASE}/#/login` : '#/login';
-            nav.innerHTML = `<a href="${href}" ${here === '#/login' ? 'aria-current="page"' : ''}>Sign in</a>`;
+            nav.innerHTML = `<a href="#/login" ${here === '#/login' ? 'aria-current="page"' : ''}>Sign in</a>`;
             return;
         }
         const name = state.user.display_name || state.user.email;
@@ -139,7 +149,6 @@
     // ── routing ───────────────────────────────────────────────────────────
     let returnTo = 'upload-section';
     function showAccount(view) {
-        if (CROSS_ORIGIN && view !== 'guide') { window.location.href = `${API_BASE}/#/${view === 'auth' ? 'login' : view}`; return; }
         const sec = $('account-section');
         if (sec.classList.contains('hidden')) {
             returnTo = $('results-section').classList.contains('hidden') ? 'upload-section' : 'results-section';
@@ -212,6 +221,7 @@
                 ? { email, password, display_name: $('auth-name').value.trim() }
                 : { email, password };
             const d = await api(`/api/auth/${authMode}`, { method: 'POST', body });
+            if (d.token) token.set(d.token);
             state.user = d.user;
             $('auth-password').value = '';
             await loadAthletes();
@@ -226,6 +236,7 @@
     }
     async function signOut() {
         try { await api('/api/auth/logout', { method: 'POST' }); } catch (e) { /* cookie cleared anyway on next load */ }
+        token.set(null);
         state.user = null; state.athletes = []; state.reports = [];
         App().refreshHistory?.();
         if (/^#\/(profile|history|report)/.test(location.hash)) location.hash = '#/login';
@@ -518,6 +529,7 @@
     // ── public surface for app.js ─────────────────────────────────────────
     window.BiostrikeAccount = {
         get user() { return state.user; },
+        authHeaders,
         uploadAthleteId: () => (state.user && currentAthlete()) ? currentAthlete().id : null,
         uploadAthleteName: () => (state.user && currentAthlete()) ? currentAthlete().name : null,
         markHasVideo(rid) { api(`/api/reports/${rid}`, { method: 'PATCH', body: { has_local_video: true } }).catch(() => {}); },
@@ -559,9 +571,10 @@
 
     async function init() {
         wire();
-        if (!CROSS_ORIGIN) {
+        if (!CROSS_ORIGIN || token.get()) {
             try {
                 state.user = (await api('/api/auth/me')).user;
+                if (!state.user) token.set(null);    // expired or signed out elsewhere
                 if (state.user) await loadAthletes();
             } catch (e) { state.user = null; }
         }

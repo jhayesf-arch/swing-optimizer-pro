@@ -163,3 +163,38 @@ if __name__ == "__main__":
         if name.startswith("test_") and callable(fn):
             fn()
             print(f"✓ {name}")
+
+
+def test_token_mode_for_the_github_pages_copy():
+    """Cross-site page: token in the body (no cookie), then Authorization: Bearer."""
+    c = _client()
+    _n[0] += 1
+    email = f"user{_n[0]}@example.com"
+    TH = {**H, "X-Auth-Mode": "token"}
+    r = c.post("/api/auth/register", json={"email": email, "password": "correct horse 1"}, headers=TH)
+    assert r.status_code == 200, r.text
+    tok = r.json().get("token")
+    assert tok and auth.COOKIE not in r.cookies, "token mode returns the token, sets no cookie"
+    assert c.get("/api/auth/me").json()["user"] is None, "no cookie was set"
+    B = {**TH, "Authorization": f"Bearer {tok}"}
+    assert c.get("/api/auth/me", headers=B).json()["user"]["email"] == email
+    assert c.get("/api/athletes", headers=B).status_code == 200
+    assert c.get("/api/athletes", headers={"Authorization": "Bearer nope"}).status_code == 401
+
+    assert c.post("/api/auth/logout", headers=B).status_code == 200
+    assert c.get("/api/auth/me", headers=B).json()["user"] is None, "logout ends the token"
+
+    r = c.post("/api/auth/login", json={"email": email, "password": "correct horse 1"}, headers=TH)
+    assert r.json().get("token"), "login in token mode returns a token too"
+    # Same-origin sign-in is unchanged: a cookie, no token in the body.
+    r = c.post("/api/auth/login", json={"email": email, "password": "correct horse 1"}, headers=H)
+    assert "token" not in r.json() and r.cookies.get(auth.COOKIE)
+
+
+def test_cors_allows_the_bearer_header_from_pages():
+    c = _client()
+    r = c.options("/api/auth/me", headers={
+        "Origin": "https://jhayesf-arch.github.io",
+        "Access-Control-Request-Method": "GET",
+        "Access-Control-Request-Headers": "authorization,x-auth-mode,x-requested-with"})
+    assert r.status_code == 200, r.text
