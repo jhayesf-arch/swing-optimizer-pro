@@ -52,3 +52,6 @@ backend/athletes.json
 # Hallmark design-lint records and screenshots (local only)
 .hallmark/
 docs/.hallmark/
+
+# Accounts database (SQLite default) — holds athlete data
+backend/data/

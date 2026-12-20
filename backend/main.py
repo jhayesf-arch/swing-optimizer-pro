@@ -1,8 +1,9 @@
 import os
+import logging
 import shutil
 import tempfile
 from typing import List
-from fastapi import FastAPI, UploadFile, File, Form, Request, HTTPException
+from fastapi import FastAPI, UploadFile, File, Form, Request
 from fastapi.responses import JSONResponse, FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
@@ -17,16 +18,47 @@ except Exception:
     HAS_OPENSIM_ID = False
 from dynamics_compare import build_comparison, load_reference, reference_stem
 from bones import attach_bones
+import auth
+import accounts
+import db as dbm
 
-app = FastAPI(title="Hitting Optimizer API")
+app = FastAPI(title="Biostrike API")
+logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+logger = logging.getLogger("biostrike")
 
+# Shown to users in place of raw exception text. The detail goes to the server log.
+MSG_NOT_MOT = "Choose the .mot motion file exported from OpenCap."
+MSG_EMPTY_MOT = ("We couldn't read any motion from that .mot file. "
+                 "Re-export it from OpenCap and try again.")
+MSG_FAILED = ("Something went wrong analyzing this swing. Please try again, "
+              "or try a different capture.")
+MAX_UPLOAD_MB = float(os.environ.get("MAX_UPLOAD_MB", "200"))
+
+
+class UploadTooLarge(Exception):
+    pass
+
+
+def _too_large_response():
+    return JSONResponse(status_code=413, content={
+        "success": False, "error": f"That file is too large (limit {MAX_UPLOAD_MB:.0f} MB)."})
+
+# Explicit origins: credentials (the sign-in cookie) can't be combined with "*".
+# Accounts work same-origin (localhost, the Render site). The GitHub Pages copy
+# is a guest front: it can analyze, but the cookie stays on the API's own site.
+CORS_ORIGINS = [o.strip() for o in os.environ.get(
+    "CORS_ORIGINS",
+    "http://localhost:8000,http://127.0.0.1:8000,https://jhayesf-arch.github.io",
+).split(",") if o.strip()]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=CORS_ORIGINS,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+    allow_headers=["Content-Type", "X-Requested-With"],
 )
+app.include_router(auth.router)
+app.include_router(accounts.router)
 
 @app.middleware("http")
 async def add_no_cache_header(request: Request, call_next):
@@ -40,7 +72,7 @@ FRONTEND_DIR = os.path.join(os.path.dirname(__file__), "../docs")
 TMP_DIR = os.path.join(os.path.dirname(__file__), "tmp")
 os.makedirs(TMP_DIR, exist_ok=True)
 # Per-file upload cap (OpenCap .mot/.trc files are a few MB; a scaled model ~1 MB).
-MAX_UPLOAD_BYTES = int(float(os.environ.get("MAX_UPLOAD_MB", "100")) * 1024 * 1024)
+MAX_UPLOAD_BYTES = int(MAX_UPLOAD_MB * 1024 * 1024)
 MAX_BATCH_FILES = int(os.environ.get("MAX_BATCH_FILES", "60"))
 
 # Last-resort model when none is uploaded with the trial. OPENSIM_MODEL_PATH
@@ -63,9 +95,8 @@ def _run_id(file_path, model_path, bat_mass_kg, bat_length_m, diagnosis,
     installed, no scaled model, or a motion too noisy for ID to be meaningful).
     """
     status = {'ran': False, 'external_loads': False,
-              'model': os.path.basename(model_path) if model_path else None,
               'model_source': ('uploaded' if model_uploaded else
-                               'OPENSIM_MODEL_PATH' if ENV_MODEL else 'default')}
+                               'server' if ENV_MODEL else 'default')}
     diagnosis['opensim_id_status'] = status
     gate = diagnosis.get('joint_loads_status') or {}
     if gate.get('capture_gate'):
@@ -77,13 +108,15 @@ def _run_id(file_path, model_path, bat_mass_kg, bat_length_m, diagnosis,
                                      'reason': gate.get('reason')}
         return None
     if not HAS_OPENSIM_ID:
-        status['reason'] = ('OpenSim is not installed on this server (the opensim '
-                            'wheel needs Python 3.11–3.13; see DYNAMICS_REFERENCE.md).')
+        logger.info("OpenSim ID skipped: opensim is not installed (needs Python 3.11-3.13)")
+        status.update(code='unavailable',
+                      reason="Joint loads aren't available on this server yet.")
         return None
     if not model_path or not os.path.exists(model_path):
-        status['reason'] = ('No scaled .osim model. Upload the athlete\'s '
-                            'LaiUhlrich2022_scaled.osim with the trial, or set '
-                            'OPENSIM_MODEL_PATH.')
+        logger.info("OpenSim ID skipped: no scaled model (upload one or set OPENSIM_MODEL_PATH)")
+        status.update(code='no_model',
+                      reason=("Joint loads need the athlete's body model from OpenCap "
+                              "(the .osim file). Add it with the swing files to see them."))
         return None
     try:
         id_result = run_inverse_dynamics(
@@ -95,8 +128,9 @@ def _run_id(file_path, model_path, bat_mass_kg, bat_length_m, diagnosis,
             window=diagnosis.get('dynamics_window_s'),
         )
     except Exception as e:
-        status['reason'] = f'OpenSim ID failed: {type(e).__name__}: {e}'
-        print(f"[opensim_id] {status['reason']}")
+        logger.exception("OpenSim ID failed")
+        status.update(code='failed',
+                      reason="Joint loads couldn't be calculated for this swing.")
         return None
     status.update(ran=True, external_loads=bool(id_result.get('external_loads_applied')),
                   grf_source=id_result.get('grf_source'))
@@ -116,10 +150,12 @@ def _run_id(file_path, model_path, bat_mass_kg, bat_length_m, diagnosis,
         if not check['plausible']:
             # The ground force this motion implies is impossible for a swing, so
             # the joint moments built on it are noise. Say so; don't show them.
-            status.update(reliable=False, reason=(
-                'OpenSim ID ran, but the tracked motion implies an impossible ground '
-                'force (' + '; '.join(check['reasons']) + '), usually from noisy trunk '
-                'or arm tracking. Joint moments are withheld for this capture.'))
+            logger.info("OpenSim ID withheld: implausible ground force (%s)",
+                        '; '.join(check.get('reasons') or []))
+            status.update(reliable=False, code='implausible', reason=(
+                'The tracked motion in this capture is too noisy to calculate joint '
+                'loads reliably (usually from shaky trunk or arm tracking), so they '
+                'are hidden for this swing.'))
             _withhold_bottom_up(diagnosis, status['reason'])
             return None
     status['reliable'] = True
@@ -128,9 +164,9 @@ def _run_id(file_path, model_path, bat_mass_kg, bat_length_m, diagnosis,
                                    (id_result.get('body_weight_N') or 0) / 9.81 or body_mass_kg)
     diagnosis['opensim_id_magnitudes'] = mags
     if not model_uploaded and not ENV_MODEL:
-        status['reason'] = ('Ran with the default model, which belongs to a different '
-                            'session — upload this athlete\'s scaled .osim for '
-                            'correct segment masses.')
+        status.update(code='default_model', reason=(
+            "Joint loads used a body model from a different athlete. Add this "
+            "athlete's .osim body model from OpenCap for accurate numbers."))
     return mags
 
 
@@ -161,8 +197,11 @@ def _muscle_loads(mot_path, model_path, id_result, handedness):
         from opensim_id import _read_mot_df
         mot_df, _ = _read_mot_df(mot_path)
         return muscle_report(model_path, mot_df, id_result, handedness)
-    except Exception as e:
-        return {'status': 'failed', 'reason': f'{type(e).__name__}: {e}', 'experimental': True}
+    except Exception:
+        logger.exception("Muscle loads failed")
+        return {'status': 'failed', 'experimental': True,
+                'reason': "Muscle loads couldn't be calculated for this swing."}
+
 
 
 def _request_dir() -> str:
@@ -189,8 +228,7 @@ async def _write_upload(upload, dest_dir: str) -> str:
                 break
             size += len(chunk)
             if size > MAX_UPLOAD_BYTES:
-                raise HTTPException(status_code=413, detail=(
-                    f"{_safe_name(upload.filename)} is over the {MAX_UPLOAD_BYTES // (1024 * 1024)} MB upload limit"))
+                raise UploadTooLarge(upload.filename)
             fh.write(chunk)
     return path
 
@@ -204,6 +242,30 @@ async def _save_upload(upload, allowed_exts, dest_dir: str):
     return await _write_upload(upload, dest_dir)
 
 
+
+def _save_for_user(request, athlete_id, kind, payload, inputs, label):
+    """Save a finished analysis to the signed-in user's history.
+
+    Returns the report id, or None for guests. Never fails the analysis: if
+    saving goes wrong the athlete still gets the report, just not in History.
+    """
+    if athlete_id is None or not request.headers.get(auth.CSRF_HEADER):
+        return None
+    try:
+        gen = dbm.get_db()
+        db = next(gen)
+        try:
+            user = auth.optional_user(request, db)
+            if user is None:
+                return None
+            return accounts.save_report(db, user, athlete_id, kind, payload, inputs, label)
+        finally:
+            gen.close()
+    except Exception:
+        logger.exception("Could not save report to history")
+        return None
+
+
 def _attach_dynamics(diagnosis, id_mags, reference_path, handedness, body_mass_kg):
     """Build the three-source comparison and pop the numpy hand-off."""
     diagnosis.pop('_foot_loads', None)
@@ -212,7 +274,9 @@ def _attach_dynamics(diagnosis, id_mags, reference_path, handedness, body_mass_k
         try:
             reference = load_reference(reference_path, body_mass_kg)
         except ValueError as e:
-            diagnosis['dynamics_reference_error'] = str(e)
+            logger.info("Reference not used: %s", e)
+            diagnosis['dynamics_reference_error'] = (
+                "The force-plate reference file couldn't be read, so it wasn't used.")
     comp = build_comparison(diagnosis.get('metrics') or {}, id_mags, reference, handedness)
     if comp:
         seg = diagnosis.get('segment_params') or {}
@@ -608,6 +672,7 @@ def health():
 
 @app.post("/api/analyze/upload")
 async def analyze_upload(
+    request: Request,
     file: UploadFile = File(...),
     trc_file: UploadFile = File(None),
     model_file: UploadFile = File(None),
@@ -618,23 +683,17 @@ async def analyze_upload(
     bat_mass_kg: float = Form(0.88),
     bat_length_m: float = Form(0.864),
     handedness: str = Form(None),
+    athlete_id: int = Form(None),
 ):
-    if not file.filename.endswith('.mot'):
-        return JSONResponse(status_code=400, content={"success": False, "error": "File must be a .mot file"})
+    if not (file.filename or '').lower().endswith('.mot'):
+        return JSONResponse(status_code=400, content={"success": False, "error": MSG_NOT_MOT})
 
     work = _request_dir()
     try:
         file_path = await _write_upload(file, work)
-        trc_path = None
-        if trc_file and trc_file.filename and trc_file.filename.endswith('.trc'):
-            trc_path = await _write_upload(trc_file, work)
+        trc_path = await _save_upload(trc_file, ('.trc',), work)
         model_path = await _save_upload(model_file, ('.osim',), work)
         ref_path = await _save_upload(reference_file, ('.json', '.sto'), work)
-    except HTTPException as e:
-        shutil.rmtree(work, ignore_errors=True)
-        return JSONResponse(status_code=e.status_code, content={"success": False, "error": e.detail})
-
-    try:
         optimizer = RefinedHittingOptimizer(
             body_mass_kg=weight_kg, body_height_m=height_m,
             skill_level=skill_level,
@@ -643,7 +702,7 @@ async def analyze_upload(
         )
         kinematics = optimizer.load_mot_file(file_path)
         if kinematics is None or len(kinematics) == 0:
-            return JSONResponse(status_code=400, content={"success": False, "error": "Invalid or empty .mot file"})
+            return JSONResponse(status_code=400, content={"success": False, "error": MSG_EMPTY_MOT})
 
         trc_data = optimizer.load_trc_file(trc_path) if trc_path else None
         kinematics, trc_data = _crop_to_swing(kinematics, trc_data)
@@ -673,15 +732,23 @@ async def analyze_upload(
                           time_range=_time_range(kinematics), handedness=handedness)
         _attach_dynamics(diagnosis, id_mags, ref_path, handedness, weight_kg)
         diagnosis.pop('_rotation', None)   # numpy arrays — not JSON-serialisable
-        return JSONResponse(content={"filename": _safe_name(file.filename), "success": True, "data": diagnosis})
-    except Exception as e:
-        import traceback; traceback.print_exc()
-        return JSONResponse(status_code=500, content={"success": False, "error": str(e)})
+        inputs = dict(height_m=height_m, weight_kg=weight_kg, skill_level=skill_level,
+                      bat_mass_kg=bat_mass_kg, bat_length_m=bat_length_m, handedness=handedness)
+        report_id = _save_for_user(request, athlete_id, 'single', diagnosis, inputs,
+                                   os.path.splitext(os.path.basename(file.filename))[0])
+        return JSONResponse(content={"filename": _safe_name(file.filename), "success": True,
+                                     "data": diagnosis, "report_id": report_id})
+    except UploadTooLarge:
+        return _too_large_response()
+    except Exception:
+        logger.exception("Analysis failed for %s", file.filename)
+        return JSONResponse(status_code=500, content={"success": False, "error": MSG_FAILED})
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
 @app.post("/api/analyze/batch")
 async def analyze_batch(
+    request: Request,
     files: List[UploadFile] = File(...),
     trc_files: List[UploadFile] = File(None),
     model_file: UploadFile = File(None),
@@ -692,6 +759,7 @@ async def analyze_batch(
     bat_mass_kg: float = Form(0.88),
     bat_length_m: float = Form(0.864),
     handedness: str = Form(None),
+    athlete_id: int = Form(None),
 ):
     """Analyze several swings for one athlete and return every per-swing report
     plus an averaged view (outliers excluded) with swing-to-swing consistency.
@@ -699,9 +767,9 @@ async def analyze_batch(
     One swing is a noisy sample; the average is what an athlete should be judged
     on, and the spread is itself a coaching signal.
     """
-    mots = [f for f in files if f.filename and f.filename.endswith('.mot')]
+    mots = [f for f in files if f.filename and f.filename.lower().endswith('.mot')]
     if not mots:
-        return JSONResponse(status_code=400, content={"success": False, "error": "No .mot files provided"})
+        return JSONResponse(status_code=400, content={"success": False, "error": MSG_NOT_MOT})
 
     if len(mots) > MAX_BATCH_FILES:
         return JSONResponse(status_code=413, content={
@@ -712,9 +780,9 @@ async def analyze_batch(
     work = _request_dir()
     try:
         for tf in (trc_files or []):
-            if not tf or not tf.filename or not tf.filename.endswith('.trc'):
+            path = await _save_upload(tf, ('.trc',), work)
+            if not path:
                 continue
-            path = await _write_upload(tf, work)
             trc_by_stem[os.path.splitext(os.path.basename(tf.filename))[0].lower()] = path
 
         # One scaled model per batch (one athlete); references pair by stem.
@@ -738,7 +806,7 @@ async def analyze_batch(
                 )
                 kin = opt.load_mot_file(mot_path)
                 if kin is None or len(kin) == 0:
-                    errors.append({"file": name, "error": "empty/invalid .mot"})
+                    errors.append({"file": name, "error": MSG_EMPTY_MOT})
                     continue
                 trc_path = trc_by_stem.get(stem.lower())
                 trc_data = opt.load_trc_file(trc_path) if trc_path else None
@@ -809,27 +877,33 @@ async def analyze_batch(
                     "opensim_id_magnitudes": diag.get("opensim_id_magnitudes"),
                     **extras,
                 })
-            except Exception as e:
-                errors.append({"file": name, "error": str(e)})
+            except Exception:
+                logger.exception("Analysis failed for %s", name)
+                errors.append({"file": name, "error": MSG_FAILED})
 
         if not swings:
             return JSONResponse(status_code=400, content={
-                "success": False, "error": "No swings could be analyzed", "errors": errors})
+                "success": False, "error": "None of these swings could be analyzed.", "errors": errors})
 
         agg = aggregate_swings(swings, skill_level, height_m, weight_kg, bat_mass_kg, bat_length_m)
-        return JSONResponse(content={
+        result = {
             "success": True,
             "n_swings": len(swings),
             "skill_level": skill_level,
             "swings": swings,
             "errors": errors,
             **agg,
-        })
-    except HTTPException as e:
-        return JSONResponse(status_code=e.status_code, content={"success": False, "error": e.detail})
-    except Exception as e:
-        import traceback; traceback.print_exc()
-        return JSONResponse(status_code=500, content={"success": False, "error": str(e)})
+        }
+        inputs = dict(height_m=height_m, weight_kg=weight_kg, skill_level=skill_level,
+                      bat_mass_kg=bat_mass_kg, bat_length_m=bat_length_m, handedness=handedness)
+        result["report_id"] = _save_for_user(request, athlete_id, 'batch', result, inputs,
+                                             f"{len(swings)} swings")
+        return JSONResponse(content=result)
+    except UploadTooLarge:
+        return _too_large_response()
+    except Exception:
+        logger.exception("Batch analysis failed")
+        return JSONResponse(status_code=500, content={"success": False, "error": MSG_FAILED})
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -857,12 +931,13 @@ async def coach(request: Request):
 
 @app.get("/api/coach/status")
 def coach_status():
-    """Lets the UI hide the coach entirely when no key is configured."""
-    from coach import COACH_MODEL
-    return {
-        "enabled": bool(os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN")),
-        "model": COACH_MODEL,
-    }
+    """Which model the coach uses, and if it isn't ready, why (shown in the UI)."""
+    from coach import coach_config, COACH_OFFLINE
+    cfg = coach_config()
+    if not cfg["enabled"]:
+        logger.info("Coach disabled: %s", cfg["reason"])
+    return {"enabled": cfg["enabled"],
+            "reason": "" if cfg["enabled"] else COACH_OFFLINE}
 
 
 @app.get("/style.css")
@@ -882,3 +957,7 @@ def serve_body_svg():
     return FileResponse(os.path.join(FRONTEND_DIR, "body.svg"), media_type="image/svg+xml")
 
 app.mount("/static", StaticFiles(directory=FRONTEND_DIR), name="static")
+# Everything else in docs/ (the bone meshes, the demo swing JSON) at the web
+# root, so the relative fetches in app.js resolve the same way they do on
+# GitHub Pages. Mounted last so every /api route above wins.
+app.mount("/", StaticFiles(directory=FRONTEND_DIR, html=True), name="frontend")

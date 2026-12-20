@@ -1,10 +1,14 @@
 anthropic
+argon2-cffi
 fastapi
+httpx
 matplotlib
 numpy
 pandas
+psycopg[binary]
 python-multipart
 scipy
+sqlalchemy>=2.0
 uvicorn
 # Optional: the 3-D bone view. Wheels exist for Python 3.11-3.13 only; without it
 # the report falls back to the stick figure, so a newer Python must not fail the build.

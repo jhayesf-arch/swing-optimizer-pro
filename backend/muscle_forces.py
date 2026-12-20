@@ -151,6 +151,9 @@ def summarize(act: pd.DataFrame, force: pd.DataFrame, id_df: pd.DataFrame,
     return _summ(act, force, id_df, handedness)
 
 
+_FAILED = "Muscle loads couldn't be calculated for this swing."
+
+
 def muscle_report(model_path: str, mot_df: pd.DataFrame, id_result: dict,
                   handedness: Optional[str] = None) -> Dict:
     """Run the fast solve on an ID result and apply the reliability gates.
@@ -162,14 +165,16 @@ def muscle_report(model_path: str, mot_df: pd.DataFrame, id_result: dict,
            'experimental': True}
     chk = id_result.get('grf_check')
     if chk and not chk.get('plausible', True):
-        out.update(status='withheld', reason='The tracked motion implies an impossible ground '
-                   'force, so the joint moments the muscles would have to make are not reliable.')
+        out.update(status='withheld', reason=(
+            "Muscle loads are hidden for this swing because the tracked motion is too "
+            "noisy to calculate them reliably."))
         return out
     df = id_result['dataframe']
     try:
         r = compute(model_path, mot_df, df, lowpass_hz=id_result.get('lowpass_hz', 10.0))
     except Exception as e:      # never let this break an analysis
-        out.update(status='failed', reason=f'{type(e).__name__}: {e}')
+        print(f'[muscle_forces] solve failed: {type(e).__name__}: {e}')
+        out.update(status='failed', reason=_FAILED)
         return out
     try:
         s = summarize(r['activations'], r['forces'], df, handedness)
@@ -177,7 +182,8 @@ def muscle_report(model_path: str, mot_df: pd.DataFrame, id_result: dict,
         model = osim.Model(model_path)
         com_h = float(model.calcMassCenterPosition(model.initSystem()).get(1))
     except Exception as e:
-        out.update(status='failed', reason=f'{type(e).__name__}: {e}')
+        print(f'[muscle_forces] summary failed: {type(e).__name__}: {e}')
+        out.update(status='failed', reason=_FAILED)
         return out
     limit = RESIDUAL_MOMENT_LIMIT_FRAC * weight * com_h
     cols = [c for c in ('pelvis_tilt_moment', 'pelvis_list_moment', 'pelvis_rotation_moment') if c in df]
@@ -193,7 +199,10 @@ def muscle_report(model_path: str, mot_df: pd.DataFrame, id_result: dict,
                        f'(limit {limit:.0f} N·m, Hicks et al. 2015)')
     if reasons:
         # Only the reason leaves here: a withheld result carries no numbers.
-        out.update(status='withheld', reason='Muscle loads withheld: ' + '; '.join(reasons) + '.')
+        print('[muscle_forces] withheld: ' + '; '.join(reasons))
+        out.update(status='withheld', reason=(
+            "Muscle loads are hidden for this swing because the motion data can't "
+            "support them reliably."))
         return out
     out.update(status='ok', groups=s['groups'], reserves=s['reserves'],
                residual_moment_check=residual_check)
