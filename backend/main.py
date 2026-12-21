@@ -760,6 +760,7 @@ async def analyze_batch(
     bat_length_m: float = Form(0.864),
     handedness: str = Form(None),
     athlete_id: int = Form(None),
+    label: str = Form(None),
 ):
     """Analyze several swings for one athlete and return every per-swing report
     plus an averaged view (outliers excluded) with swing-to-swing consistency.
@@ -896,8 +897,9 @@ async def analyze_batch(
         }
         inputs = dict(height_m=height_m, weight_kg=weight_kg, skill_level=skill_level,
                       bat_mass_kg=bat_mass_kg, bat_length_m=bat_length_m, handedness=handedness)
-        result["report_id"] = _save_for_user(request, athlete_id, 'batch', result, inputs,
-                                             f"{len(swings)} swings")
+        # A caller (the upload script) may name the session; the page leaves it blank.
+        name_ = (label or "").strip()[:80] or f"{len(swings)} swings"
+        result["report_id"] = _save_for_user(request, athlete_id, 'batch', result, inputs, name_)
         return JSONResponse(content=result)
     except UploadTooLarge:
         return _too_large_response()

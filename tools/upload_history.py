@@ -22,6 +22,12 @@ Run:
     python3 upload_history.py ~/Desktop/Swings --email you@example.com --dry-run
     python3 upload_history.py ~/Desktop/Swings --email you@example.com
 
+Or point it straight at session folders with --sessions. The player is the
+folder name without a trailing number, so Brett-1 and Brett-2 are both Brett:
+    python3 upload_history.py --sessions ~/Desktop/Brett-1 ~/Desktop/Brett-2 \
+        --email you@example.com --dry-run
+A player.json inside a session folder sets that player's profile.
+
 It asks for your password (or reads BIOSTRIKE_PASSWORD). Nothing to install:
 standard Python 3 only. The server analyzes each session exactly as the
 website does and saves it to that player's History.
@@ -30,6 +36,7 @@ import argparse
 import getpass
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -131,23 +138,52 @@ def profile_from_json(name, path, current):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("folder", help="the folder holding one sub-folder per player")
+    ap.add_argument("folders", nargs="+",
+                    help="the folder holding one sub-folder per player (or, with --sessions, session folders)")
+    ap.add_argument("--sessions", action="store_true",
+                    help="each folder given is one player's session; the player is its name without a trailing -1, -2...")
     ap.add_argument("--email", required=True)
     ap.add_argument("--api", default=os.environ.get("BIOSTRIKE_API", DEFAULT_API))
     ap.add_argument("--dry-run", action="store_true", help="list what would be uploaded, then stop")
     a = ap.parse_args()
 
-    root = os.path.expanduser(a.folder)
-    players = sorted(d for d in os.listdir(root)
-                     if os.path.isdir(os.path.join(root, d)) and not d.startswith("."))
-    plan = [(p, find_sessions(os.path.join(root, p))) for p in players]
-    plan = [(p, s) for p, s in plan if s]
+    # plan: player name -> {"sessions": {path: files}, "json": player.json path or None}
+    plan = {}
+    def add(player, sessions, json_dirs):
+        e = plan.setdefault(player, {"sessions": {}, "json": None})
+        e["sessions"].update(sessions)
+        for d in json_dirs:
+            if e["json"] is None and os.path.exists(os.path.join(d, "player.json")):
+                e["json"] = os.path.join(d, "player.json")
+    if a.sessions:
+        for f in a.folders:
+            f = os.path.abspath(os.path.expanduser(f)).rstrip(os.sep)
+            if not os.path.isdir(f):
+                raise SystemExit(f"Not a folder: {f}")
+            player = re.sub(r"[\s_-]*\d+$", "", os.path.basename(f)).strip() or os.path.basename(f)
+            add(player, find_sessions(f), [f])
+    else:
+        if len(a.folders) != 1:
+            raise SystemExit("Give one folder of player folders, or use --sessions for several folders.")
+        root = os.path.expanduser(a.folders[0])
+        for p in sorted(d for d in os.listdir(root)
+                        if os.path.isdir(os.path.join(root, d)) and not d.startswith(".")):
+            add(p, find_sessions(os.path.join(root, p)), [os.path.join(root, p)])
+    plan = sorted((p, e) for p, e in plan.items() if e["sessions"])
     if not plan:
-        raise SystemExit(f"No .mot files found under {root}")
-    for p, sessions in plan:
-        print(f"{p}: {len(sessions)} session(s)")
-        for k, s in sessions.items():
-            print(f"   {os.path.relpath(k, root)}: {len(s['mot'])} swing(s), {len(s['trc'])} marker file(s)"
+        raise SystemExit("No .mot files found in " + ", ".join(a.folders))
+
+    def label_of(path):
+        # the session folder's name, plus its parent's when it's a generic OpenCap name
+        base = os.path.basename(path)
+        parent = os.path.basename(os.path.dirname(path))
+        return f"{parent} / {base}" if base.lower().startswith("opencapdata") and parent else base
+
+    for p, e in plan:
+        print(f"{p}: {len(e['sessions'])} session(s)"
+              f"{', profile from ' + e['json'] if e['json'] else ', no player.json (default size and bat)'}")
+        for k, s in e["sessions"].items():
+            print(f"   {label_of(k)}: {len(s['mot'])} swing(s), {len(s['trc'])} marker file(s)"
                   f"{', body model' if s['osim'] else ''}")
     if a.dry_run:
         return
@@ -161,9 +197,10 @@ def main():
         raise SystemExit("The server didn't return a sign-in token. Is the latest version deployed on Render?")
 
     existing = {x["name"].strip().lower(): x for x in api.json("GET", "/api/athletes")["athletes"]}
-    for name, sessions in plan:
+    for name, e in plan:
+        sessions = e["sessions"]
         cur = existing.get(name.strip().lower())
-        body = profile_from_json(name, os.path.join(root, name, "player.json"), cur or {})
+        body = profile_from_json(name, e["json"] or "", cur or {})
         ath = (api.json("PUT", f"/api/athletes/{cur['id']}", body) if cur
                else api.json("POST", "/api/athletes", body))
         print(f"\n{name} (profile {'updated' if cur else 'created'})")
@@ -171,10 +208,11 @@ def main():
             fields = {"athlete_id": ath["id"], "skill_level": ath["skill_level"],
                       "handedness": ath.get("handedness"),
                       "height_m": ath.get("height_m"), "weight_kg": ath.get("weight_kg"),
-                      "bat_mass_kg": ath.get("bat_mass_kg"), "bat_length_m": ath.get("bat_length_m")}
+                      "bat_mass_kg": ath.get("bat_mass_kg"), "bat_length_m": ath.get("bat_length_m"),
+                      "label": label_of(key)}
             files = ([("files", f) for f in s["mot"]] + [("trc_files", f) for f in s["trc"]]
                      + ([("model_file", s["osim"][0])] if s["osim"] else []))
-            label = os.path.relpath(key, root)
+            label = label_of(key)
             print(f"   {label}: analyzing {len(s['mot'])} swing(s)...", end=" ", flush=True)
             r = api.multipart("/api/analyze/batch", fields, files)
             saved = "saved to History" if r.get("report_id") else "NOT saved (check sign-in)"
