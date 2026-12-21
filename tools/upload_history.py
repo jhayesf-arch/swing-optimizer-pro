@@ -24,6 +24,9 @@ Run:
     python3 upload_history.py ~/Desktop/Swings --email you@example.com --dry-run
     python3 upload_history.py ~/Desktop/Swings --email you@example.com
 
+--combine sends all of a player's sessions as one upload, so History gets one
+entry averaged over every swing (the body model of the first session is used).
+
 Or point it straight at session folders with --sessions. The player is the
 folder name without a trailing number, so Brett-1 and Brett-2 are both Brett:
     python3 upload_history.py --sessions ~/Desktop/Brett-1 ~/Desktop/Brett-2 \
@@ -85,8 +88,9 @@ class Api:
             if v is None:
                 continue
             out += [f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n".encode()]
-        for field, path_ in files:
-            name = os.path.basename(path_).replace('"', "")
+        for item in files:
+            field, path_ = item[0], item[1]
+            name = (item[2] if len(item) > 2 else os.path.basename(path_)).replace('"', "")
             out += [f"--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"; "
                     f"filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\n".encode(),
                     open(path_, "rb").read(), b"\r\n"]
@@ -150,6 +154,8 @@ def main():
     ap.add_argument("--email", required=True)
     ap.add_argument("--api", default=os.environ.get("BIOSTRIKE_API", DEFAULT_API))
     ap.add_argument("--dry-run", action="store_true", help="list what would be uploaded, then stop")
+    ap.add_argument("--combine", action="store_true",
+                    help="send all of a player's sessions as one upload: one History entry averaged over every swing")
     a = ap.parse_args()
 
     # plan: player name -> {"sessions": {path: files}, "json": player.json path or None}
@@ -219,15 +225,28 @@ def main():
         ath = (api.json("PUT", f"/api/athletes/{cur['id']}", body) if cur
                else api.json("POST", "/api/athletes", body))
         print(f"\n{name} (profile {'updated' if cur else 'created'})")
+        if a.combine and len(sessions) > 1:
+            # One batch over every session. Files get the session as a prefix so two
+            # sessions' swing_1.mot don't collide, and each .trc still pairs with its .mot.
+            merged = {"mot": [], "trc": [], "osim": [], "names": {}}
+            for key, s in sessions.items():
+                tag = re.sub(r"[^A-Za-z0-9]+", "_", label_of(key)).strip("_")
+                for kind in ("mot", "trc", "osim"):
+                    for f in s[kind]:
+                        merged[kind].append(f)
+                        merged["names"][f] = f"{tag}__{os.path.basename(f)}"
+            sessions = {"All sessions: " + ", ".join(label_of(k) for k in sessions): merged}
         for key, s in sessions.items():
+            names = s.get("names", {})
             fields = {"athlete_id": ath["id"], "skill_level": ath["skill_level"],
                       "handedness": ath.get("handedness"),
                       "height_m": ath.get("height_m"), "weight_kg": ath.get("weight_kg"),
                       "bat_mass_kg": ath.get("bat_mass_kg"), "bat_length_m": ath.get("bat_length_m"),
-                      "label": label_of(key)}
-            files = ([("files", f) for f in s["mot"]] + [("trc_files", f) for f in s["trc"]]
+                      "label": (key if names else label_of(key))[:80]}
+            files = ([("files", f, names.get(f, os.path.basename(f))) for f in s["mot"]]
+                     + [("trc_files", f, names.get(f, os.path.basename(f))) for f in s["trc"]]
                      + ([("model_file", s["osim"][0])] if s["osim"] else []))
-            label = label_of(key)
+            label = key if names else label_of(key)
             print(f"   {label}: analyzing {len(s['mot'])} swing(s)...", end=" ", flush=True)
             r = api.multipart("/api/analyze/batch", fields, files)
             saved = "saved to History" if r.get("report_id") else "NOT saved (check sign-in)"
