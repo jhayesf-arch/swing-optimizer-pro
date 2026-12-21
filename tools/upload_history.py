@@ -14,8 +14,10 @@ an OpenCap session download, or loose .mot/.trc/.osim files.
         ...
 
 player.json (optional; anything missing keeps the profile's current value):
-    {"height_in": 70, "weight_lb": 175, "bats": "right",
-     "bat_in": 33, "bat_oz": 30, "level": "high_school"}
+    {"name": "Joe Smith", "height_in": 70, "weight_lb": 175, "bats": "right",
+     "bat_in": 33, "bat_oz": 30, "level": "high_school", "birth_year": 2009}
+Metric works too: "height_m": 1.83, "weight_kg": 80. "name" sets the profile's
+name (and matches an existing profile with that name); otherwise it's the folder's.
 level: youth, high_school, college or professional.
 
 Run:
@@ -127,6 +129,9 @@ def profile_from_json(name, path, current):
                                          "bat_mass_kg", "bat_length_m", "birth_year", "position", "notes")}
     body["name"] = name
     body["skill_level"] = body.get("skill_level") or "high_school"
+    if "height_m" in p: body["height_m"] = round(float(p["height_m"]), 4)
+    if "weight_kg" in p: body["weight_kg"] = round(float(p["weight_kg"]), 2)
+    if "birth_year" in p: body["birth_year"] = int(p["birth_year"])
     if "height_in" in p: body["height_m"] = round(p["height_in"] * IN, 4)
     if "weight_lb" in p: body["weight_kg"] = round(p["weight_lb"] * LB, 2)
     if "bat_in" in p: body["bat_length_m"] = round(p["bat_in"] * IN, 4)
@@ -169,7 +174,17 @@ def main():
         for p in sorted(d for d in os.listdir(root)
                         if os.path.isdir(os.path.join(root, d)) and not d.startswith(".")):
             add(p, find_sessions(os.path.join(root, p)), [os.path.join(root, p)])
-    plan = sorted((p, e) for p, e in plan.items() if e["sessions"])
+    # A player.json "name" renames the player (Brett-1, Brett-2 -> "Brett Engles").
+    named = {}
+    for p, e in plan.items():
+        n = p
+        if e["json"]:
+            with open(e["json"]) as fh:
+                n = (json.load(fh).get("name") or p).strip() or p
+        t = named.setdefault(n, {"sessions": {}, "json": None})
+        t["sessions"].update(e["sessions"])
+        t["json"] = t["json"] or e["json"]
+    plan = sorted((p, e) for p, e in named.items() if e["sessions"])
     if not plan:
         raise SystemExit("No .mot files found in " + ", ".join(a.folders))
 
