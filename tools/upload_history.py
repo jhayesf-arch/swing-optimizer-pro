@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""Upload swing files from a folder on your computer into your Biostrike account,
+so each player's reports show up in History on the dashboard.
+
+Layout: one folder per player, named after the player. Anything inside works:
+an OpenCap session download, or loose .mot/.trc/.osim files.
+
+    Swings/
+      Joe Smith/
+        player.json            (optional, see below)
+        OpenCapData_.../       (a session download: one History entry)
+        2026-11-05/            (or loose files: one History entry per folder)
+      Mason/
+        ...
+
+player.json (optional; anything missing keeps the profile's current value):
+    {"height_in": 70, "weight_lb": 175, "bats": "right",
+     "bat_in": 33, "bat_oz": 30, "level": "high_school"}
+level: youth, high_school, college or professional.
+
+Run:
+    python3 upload_history.py ~/Desktop/Swings --email you@example.com --dry-run
+    python3 upload_history.py ~/Desktop/Swings --email you@example.com
+
+It asks for your password (or reads BIOSTRIKE_PASSWORD). Nothing to install:
+standard Python 3 only. The server analyzes each session exactly as the
+website does and saves it to that player's History.
+"""
+import argparse
+import getpass
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+import uuid
+
+DEFAULT_API = "https://swing-optimizer-pro.onrender.com"
+IN, LB, OZ = 0.0254, 0.453592, 0.0283495
+
+
+class Api:
+    def __init__(self, base):
+        self.base = base.rstrip("/")
+        self.token = None
+
+    def _headers(self, extra=None):
+        h = {"X-Requested-With": "biostrike", "X-Auth-Mode": "token"}
+        if self.token:
+            h["Authorization"] = f"Bearer {self.token}"
+        h.update(extra or {})
+        return h
+
+    def _send(self, method, path, data=None, ctype=None, timeout=120):
+        req = urllib.request.Request(self.base + path, data=data, method=method,
+                                     headers=self._headers({"Content-Type": ctype} if ctype else None))
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return json.loads(r.read() or b"null")
+        except urllib.error.HTTPError as e:
+            try:
+                body = json.loads(e.read())
+                detail = body.get("detail") or body.get("error")
+            except Exception:
+                detail = None
+            raise SystemExit(f"{method} {path} failed ({e.code}): {detail or e.reason}")
+
+    def json(self, method, path, body=None, timeout=120):
+        data = json.dumps(body).encode() if body is not None else None
+        return self._send(method, path, data, "application/json" if data else None, timeout)
+
+    def multipart(self, path, fields, files, timeout=900):
+        boundary = uuid.uuid4().hex
+        out = []
+        for k, v in fields.items():
+            if v is None:
+                continue
+            out += [f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n".encode()]
+        for field, path_ in files:
+            name = os.path.basename(path_).replace('"', "")
+            out += [f"--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"; "
+                    f"filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\n".encode(),
+                    open(path_, "rb").read(), b"\r\n"]
+        out.append(f"--{boundary}--\r\n".encode())
+        return self._send("POST", path, b"".join(out), f"multipart/form-data; boundary={boundary}", timeout)
+
+
+def find_sessions(player_dir):
+    """Group a player's files into sessions: an OpenCap download (the folder
+    holding OpenSimData/MarkerData) is one session; loose files group by folder."""
+    sessions = {}
+    for root, dirs, names in os.walk(player_dir):
+        dirs[:] = [d for d in dirs if not d.startswith(".")]
+        for n in names:
+            ext = os.path.splitext(n)[1].lower()
+            if ext not in (".mot", ".trc", ".osim"):
+                continue
+            path = os.path.join(root, n)
+            key = root
+            parts = os.path.relpath(root, player_dir).split(os.sep)
+            for marker in ("OpenSimData", "MarkerData"):
+                if marker in parts:
+                    key = os.path.join(player_dir, *parts[:parts.index(marker)])
+                    break
+            s = sessions.setdefault(key, {"mot": [], "trc": [], "osim": []})
+            s[ext[1:]].append(path)
+    # OpenCap's Kinematics folder also holds the static trial; it isn't a swing.
+    for s in sessions.values():
+        s["mot"] = sorted(p for p in s["mot"] if "static" not in os.path.basename(p).lower())
+        s["trc"] = sorted(p for p in s["trc"] if "static" not in os.path.basename(p).lower())
+    return {k: v for k, v in sorted(sessions.items()) if v["mot"]}
+
+
+def profile_from_json(name, path, current):
+    p = {}
+    if os.path.exists(path):
+        with open(path) as fh:
+            p = json.load(fh)
+    body = {k: current.get(k) for k in ("height_m", "weight_kg", "handedness", "skill_level",
+                                         "bat_mass_kg", "bat_length_m", "birth_year", "position", "notes")}
+    body["name"] = name
+    body["skill_level"] = body.get("skill_level") or "high_school"
+    if "height_in" in p: body["height_m"] = round(p["height_in"] * IN, 4)
+    if "weight_lb" in p: body["weight_kg"] = round(p["weight_lb"] * LB, 2)
+    if "bat_in" in p: body["bat_length_m"] = round(p["bat_in"] * IN, 4)
+    if "bat_oz" in p: body["bat_mass_kg"] = round(p["bat_oz"] * OZ, 4)
+    if "bats" in p: body["handedness"] = p["bats"]
+    if "level" in p: body["skill_level"] = p["level"]
+    return body
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("folder", help="the folder holding one sub-folder per player")
+    ap.add_argument("--email", required=True)
+    ap.add_argument("--api", default=os.environ.get("BIOSTRIKE_API", DEFAULT_API))
+    ap.add_argument("--dry-run", action="store_true", help="list what would be uploaded, then stop")
+    a = ap.parse_args()
+
+    root = os.path.expanduser(a.folder)
+    players = sorted(d for d in os.listdir(root)
+                     if os.path.isdir(os.path.join(root, d)) and not d.startswith("."))
+    plan = [(p, find_sessions(os.path.join(root, p))) for p in players]
+    plan = [(p, s) for p, s in plan if s]
+    if not plan:
+        raise SystemExit(f"No .mot files found under {root}")
+    for p, sessions in plan:
+        print(f"{p}: {len(sessions)} session(s)")
+        for k, s in sessions.items():
+            print(f"   {os.path.relpath(k, root)}: {len(s['mot'])} swing(s), {len(s['trc'])} marker file(s)"
+                  f"{', body model' if s['osim'] else ''}")
+    if a.dry_run:
+        return
+
+    api = Api(a.api)
+    print(f"\nWaking the server at {api.base} (can take a minute)...")
+    api.json("GET", "/api/health", timeout=180)
+    password = os.environ.get("BIOSTRIKE_PASSWORD") or getpass.getpass(f"Password for {a.email}: ")
+    api.token = api.json("POST", "/api/auth/login", {"email": a.email, "password": password}).get("token")
+    if not api.token:
+        raise SystemExit("The server didn't return a sign-in token. Is the latest version deployed on Render?")
+
+    existing = {x["name"].strip().lower(): x for x in api.json("GET", "/api/athletes")["athletes"]}
+    for name, sessions in plan:
+        cur = existing.get(name.strip().lower())
+        body = profile_from_json(name, os.path.join(root, name, "player.json"), cur or {})
+        ath = (api.json("PUT", f"/api/athletes/{cur['id']}", body) if cur
+               else api.json("POST", "/api/athletes", body))
+        print(f"\n{name} (profile {'updated' if cur else 'created'})")
+        for key, s in sessions.items():
+            fields = {"athlete_id": ath["id"], "skill_level": ath["skill_level"],
+                      "handedness": ath.get("handedness"),
+                      "height_m": ath.get("height_m"), "weight_kg": ath.get("weight_kg"),
+                      "bat_mass_kg": ath.get("bat_mass_kg"), "bat_length_m": ath.get("bat_length_m")}
+            files = ([("files", f) for f in s["mot"]] + [("trc_files", f) for f in s["trc"]]
+                     + ([("model_file", s["osim"][0])] if s["osim"] else []))
+            label = os.path.relpath(key, root)
+            print(f"   {label}: analyzing {len(s['mot'])} swing(s)...", end=" ", flush=True)
+            r = api.multipart("/api/analyze/batch", fields, files)
+            saved = "saved to History" if r.get("report_id") else "NOT saved (check sign-in)"
+            print(f"{r.get('n_swings', 0)} analyzed, {len(r.get('errors') or [])} failed; {saved}")
+    print("\nDone. Open the dashboard and pick a player under History.")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
