@@ -422,7 +422,7 @@
             <table class="history-list">
                 <thead><tr>
                     <th>Date</th><th class="hide-sm">Swings</th><th class="hide-sm">Level</th>
-                    <th>Score</th><th class="hide-sm">Mechanics</th><th class="hide-sm">Hand speed</th><th></th>
+                    <th>Score</th><th class="hide-sm">Mechanics</th><th class="hide-sm">Consistency</th><th class="hide-sm">Hand speed</th><th></th>
                 </tr></thead>
                 <tbody>${state.reports.map(r => `
                     <tr data-id="${r.id}">
@@ -431,6 +431,7 @@
                         <td class="hide-sm">${esc(SKILLS[r.summary?.skill_level] || '')}</td>
                         <td class="num"><strong>${fmtNum(r.summary?.swing_score)}</strong></td>
                         <td class="hide-sm num">${fmtNum(r.summary?.mechanics)}</td>
+                        <td class="hide-sm num">${r.summary?.consistency != null ? fmtNum(r.summary.consistency, 1) : '—'}</td>
                         <td class="hide-sm num">${r.summary?.hand_speed_mph != null ? fmtNum(r.summary.hand_speed_mph, 1) + ' mph' : '—'}</td>
                         <td class="row-actions">
                             <a class="btn btn-ghost btn-sm" href="#/report/${r.id}">Open</a>

@@ -4,6 +4,7 @@ Every lookup filters by user_id, so one account can never read or change
 another's athletes or reports. A missing or foreign id is the same 404.
 """
 import datetime as dt
+import math
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -114,14 +115,34 @@ def update_account(body: AccountIn, user=Depends(require_user), db: Session = De
 
 
 # ── reports ──────────────────────────────────────────────────────────────────
+def _average_mechanics(swings: list):
+    """Mechanics score of an averaged report: each part averaged over the swings
+    that scored it, then weighted. Same rule as averageMechanics() in app.js, so
+    History and the opened report show the same number."""
+    ms = [s["mechanics_score"] for s in swings if s.get("mechanics_score")]
+    if not ms:
+        return None
+    total = used = acc = 0.0
+    for part in ms[0].get("components") or []:
+        total += part["weight"]
+        scores = [c.get("score") or 0 for m in ms for c in m.get("components") or []
+                  if c["key"] == part["key"] and c.get("status") == "scored"]
+        if scores:
+            used += part["weight"]
+            acc += math.floor(sum(scores) / len(scores) * 10 + 0.5) / 10 * part["weight"]
+    if not used or used / total < 0.5:
+        return None
+    return math.floor(acc / used + 0.5)
+
+
 def _summary(kind: str, payload: dict) -> dict:
     """The few numbers the history list shows, read from the report as-is."""
     if kind == "batch":
         avg = payload.get("average") or {}
-        first = (payload.get("swings") or [{}])[0]
         return {"swing_score": avg.get("swing_score"), "n_swings": payload.get("n_swings"),
                 "skill_level": payload.get("skill_level"),
-                "mechanics": (first.get("mechanics_score") or {}).get("score"),
+                "mechanics": _average_mechanics(payload.get("swings") or []),
+                "consistency": avg.get("overall_consistency"),
                 "hand_speed_mph": (payload.get("average_metrics") or {}).get("estimated_hand_speed_mph")}
     pr = payload.get("phase_report") or {}
     return {"swing_score": pr.get("swing_score", payload.get("swing_score")), "n_swings": 1,

@@ -198,3 +198,15 @@ def test_cors_allows_the_bearer_header_from_pages():
         "Access-Control-Request-Method": "GET",
         "Access-Control-Request-Headers": "authorization,x-auth-mode,x-requested-with"})
     assert r.status_code == 200, r.text
+
+
+def test_batch_summary_averages_mechanics_and_keeps_consistency():
+    def swing(a, b, b_status="scored"):
+        return {"mechanics_score": {"score": 99, "components": [
+            {"key": "a", "weight": 0.6, "status": "scored", "score": a},
+            {"key": "b", "weight": 0.4, "status": b_status, "score": b}]}}
+    s = accounts._summary("batch", {"average": {"swing_score": 60, "overall_consistency": 81.5},
+                                    "swings": [swing(80, 50), swing(40, None, "skipped")]})
+    assert s["mechanics"] == 56, "60*0.6 + 50*0.4, not the first swing's score"
+    assert s["consistency"] == 81.5
+    assert accounts._summary("batch", {"swings": []})["mechanics"] is None
