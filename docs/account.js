@@ -167,6 +167,8 @@
     }
     function route() {
         renderNav();
+        // "‹ History" on a report opened from History; any other report hides it.
+        $('btn-history')?.classList.toggle('hidden', !/^#\/report\/\d+$/.test(location.hash));
         const m = /^#\/(login|register|profile|history|guide|report\/(\d+))$/.exec(location.hash);
         if (!m) {
             const wasOpen = !$('account-section')?.classList.contains('hidden');
@@ -542,6 +544,8 @@
         });
         $('auth-form')?.addEventListener('submit', submitAuth);
         $('account-form')?.addEventListener('submit', saveAccount);
+        // Leaving a saved report for a new analysis: it's no longer from History.
+        $('btn-back')?.addEventListener('click', () => $('btn-history')?.classList.add('hidden'));
         $('add-athlete')?.addEventListener('click', () => {
             const card = athleteCard({ name: '', skill_level: 'high_school', handedness: 'right' }, true);
             $('athlete-list').prepend(card);

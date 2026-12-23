@@ -411,7 +411,7 @@ html.lp-ready .lp-fact:nth-child(3), html.lp-ready .lp-step:nth-child(3), html.l
     -webkit-backdrop-filter: saturate(180%) blur(20px);
     backdrop-filter: saturate(180%) blur(20px);
 }
-.localnav #btn-back { font-size: var(--step-small); }
+.localnav #btn-back, .localnav #btn-history { font-size: var(--step-small); }
 .view-selector { display: flex; align-items: center; gap: 0.5rem; min-width: 0; margin-right: auto; }
 .view-selector label { font-size: var(--step-small); color: var(--muted); }
 .view-selector select { max-width: 240px; width: auto; min-height: 32px; padding: 0.3rem 2rem 0.3rem 0.8rem; font-size: var(--step-small); }
