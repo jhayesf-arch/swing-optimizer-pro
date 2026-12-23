@@ -59,7 +59,7 @@ guidance. The requirement is that they are labeled honestly.
 |---|---|---|---|
 | `max_separation_deg` (X-Factor) | deg | **A** | Fleisig et al. (2013): 46 ± 9° in professional batters, reached after contact. Hoechstetter et al. (2026): ~+0.05 m/s bat speed per degree in D1 batters. Golf method: Kwon et al. (2013). Measured pre-peak-pelvis, which is our window choice. |
 | `x_factor_stretch_deg` | deg | B | Cheetham et al. (2001), golf: separation *gained after transition*. No batting study yet. Computed as `max_separation − |separation at swing start|`. |
-| `sequence_timing_ms` | ms | **A** | Pelvis→torso peak lag. Skilled adult batters: 19 ms (Nakata et al. 2014), 52 ± 30 ms (Taguchi et al. 2023), ~37 ms from Escamilla et al. (2009) mean timings. Putnam (1993) for the proximal-to-distal principle. |
+| `sequence_timing_ms` | ms | **A** | Pelvis→torso peak lag, timed from the hip-line and shoulder-line markers (joint angles only when no .trc is given). Gaps under 15 ms count as together. Skilled adult batters: 19 ms (Nakata et al. 2014), 52 ± 30 ms (Taguchi et al. 2023), ~37 ms from Escamilla et al. (2009) mean timings. Putnam (1993) for the proximal-to-distal principle. |
 | `torso_arm_sequence_gap_ms` | ms | **A** | Torso→lead-arm lag, the second chain link. Kwon et al. (2013). Same sub-frame peaks as above, so the two gaps sum to pelvis→arm. |
 | `proper_sequence` | bool | **A** | Proximal-to-distal ordering. Putnam (1993); Kwon et al. (2013). ±1 frame tolerance. |
 | `pelvis_decel_rate_deg_s2` | deg/s² | B | Putnam (1993): proximal deceleration is the mechanism of distal acceleration. The principle is established; the 200 ms post-peak window and steepest-slope definition are ours. |

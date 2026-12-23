@@ -68,7 +68,7 @@ METRIC_EVIDENCE = {
         'X-Factor. Same signal dependency as above.'),
     'sequence_timing_ms': (
         A, 'Nakata et al. 2014; Taguchi et al. 2023; Escamilla et al. 2009',
-        'Pelvis-to-torso peak lag. Skilled adult batters ~19-52 ms.'),
+        'Pelvis-to-torso peak lag, from hip and shoulder markers. Skilled adult batters ~19-52 ms.'),
     'torso_arm_sequence_gap_ms': (A, 'Kwon et al. 2013', 'Second link of the chain.'),
     'proper_sequence': (A, 'Putnam 1993; Kwon et al. 2013', 'Proximal-to-distal ordering.'),
     'torso_to_pelvis_rot_ratio': (A, 'Escamilla et al. 2009; Welch et al. 1995; Nakata et al. 2014', 'Batters ~1.1-1.6 (857/678, 937/714, 984/608).'),
@@ -335,6 +335,8 @@ def _capture_flags(diagnosis: dict) -> dict:
         'pelvis_signal_unstable': bool(rot.get('pelvis_signal_unstable')),
         'torso_signal_unstable': bool(rot.get('torso_signal_unstable')),
         'torso_peak_at_edge': bool(rot.get('torso_peak_at_edge')),
+        'sequence_from_markers': rot.get('sequence_source') == 'trc_markers',
+        'sequence_signal_unstable': list(rot.get('sequence_signal_unstable') or []),
         'lead_arm_side': rot.get('lead_arm_side', 'l'),
         'sample_rate_hz': float(rot.get('sample_rate_hz') or 0.0),
     }
@@ -364,6 +366,17 @@ def build_metric_evidence(diagnosis: dict) -> dict:
 
     # Which metrics an arm IK jump invalidates, and the caveat that explains it.
     jump_caveats = {}
+    # Sequence timing read from markers does not pass through the joint-angle
+    # solver, so a trunk flip or an unstable model angle says nothing about it.
+    # It has its own stability check, on the marker signals.
+    seq_metrics = ('sequence_timing_ms', 'proper_sequence')
+    if f['sequence_from_markers'] and f['sequence_signal_unstable']:
+        text = (f'The marker-measured turning speed of the {" and ".join(f["sequence_signal_unstable"])} '
+                'surges, nearly stops and surges again within the swing, which a body segment '
+                'does not do, so there is no single peak to time. Camera placement that keeps '
+                'both hips and shoulders in view through the turn helps.')
+        for n in (*seq_metrics, 'torso_arm_sequence_gap_ms'):
+            jump_caveats[n] = text
     for side in ('l', 'r'):
         side_jumps = {c: ts for c, ts in f['ik_branch_jumps'].items() if c.endswith('_' + side)}
         if not side_jumps:
@@ -392,7 +405,8 @@ def build_metric_evidence(diagnosis: dict) -> dict:
                 'separation and sequence timing in this swing cannot be trusted. '
                 + _frame_rate_advice(f['sample_rate_hz']))
         for n in _TRUNK_METRICS:
-            jump_caveats[n] = text
+            if not (f['sequence_from_markers'] and n in seq_metrics):
+                jump_caveats[n] = text
 
     # A rotation speed that surges, nearly stops and surges again inside one
     # swing is tracking noise; its peaks (and the sequence built on them) are not.
@@ -410,8 +424,9 @@ def build_metric_evidence(diagnosis: dict) -> dict:
         if 'torso' in unstable:
             names += ['torso_to_pelvis_rot_ratio']
         for n in names:
-            jump_caveats.setdefault(n, text)
-    elif f['torso_peak_at_edge']:
+            if not (f['sequence_from_markers'] and n in seq_metrics):
+                jump_caveats.setdefault(n, text)
+    if f['torso_peak_at_edge'] and (f['sequence_from_markers'] or not unstable):
         text = ('The torso was still speeding up at the end of the window searched '
                 'after the pelvis peak (200 ms), so its true peak, and the sequence '
                 'timing, were not captured.')

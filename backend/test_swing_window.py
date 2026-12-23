@@ -282,6 +282,82 @@ def test_sequence_chart_is_drawn_around_the_swing_not_a_later_unwind():
     assert 0 <= pel and ks['time_ms'][-1] - pel < 260, (pel, ks['time_ms'][-1])
 
 
+def _segment_markers(t, pelvis_deg, torso_deg, arm_deg=None, lean_deg=35.0):
+    """Hip, shoulder and lead-arm markers of a hitter leaning forward by lean_deg."""
+    d = {'Time': t}
+    arm = np.radians(arm_deg if arm_deg is not None else torso_deg)
+    lean = np.radians(lean_deg)
+    for left, right, half, deg, h in (('L.ASIS_study', 'r.ASIS_study', 0.12, pelvis_deg, 1.0),
+                                      ('L_shoulder_study', 'r_shoulder_study', 0.19, torso_deg, 1.4),
+                                      ('LShoulder', 'RShoulder', 0.19, torso_deg, 1.4)):
+        a = np.radians(deg)
+        cx = np.full(len(t), 0.5 * np.sin(lean) if h > 1.2 else 0.0)
+        for m, s in ((left, 1), (right, -1)):
+            d[f'{m}_X'] = cx + s * half * np.cos(a)
+            d[f'{m}_Y'] = np.full(len(t), h)
+            d[f'{m}_Z'] = -s * half * np.sin(a)
+    d['LElbow_X'] = d['LShoulder_X'] + 0.3 * np.cos(arm)
+    d['LElbow_Y'] = d['LShoulder_Y'] - 0.05
+    d['LElbow_Z'] = d['LShoulder_Z'] - 0.3 * np.sin(arm)
+    return pd.DataFrame(d)
+
+
+def _marker_case(lag_s, fs=60.0, arm_lag_s=0.08):
+    """Markers with a known hip-to-torso gap; joint angles that wrongly say -60 ms."""
+    t = np.arange(int(2.5 * fs)) / fs
+    ang = lambda t0, deg: deg * _ramp(t, t0, 0.30)
+    mot = _mot(ang(1.0, 85.0), ang(0.94, 95.0) - ang(1.0, 85.0), fs=fs)
+    trc = _segment_markers(t, ang(1.0, 85.0), ang(1.0 + lag_s, 100.0), ang(1.0 + arm_lag_s, 140.0))
+    o = _opt()
+    return mot, o.calculate_rotational_torques_refined(
+        mot, hand_speed_peak_time_s=1.25, marker_sequence=o.calculate_marker_sequence(trc))
+
+
+def test_sequence_timing_is_read_from_the_markers():
+    for lag in (0.045, 0.030, 0.0, -0.040):
+        for fs in (60.0, 120.0):
+            _, r = _marker_case(lag, fs)
+            assert r['sequence_source'] == 'trc_markers'
+            assert abs(r['sequence_timing_ms'] - lag * 1000) < 4, (lag, fs, r['sequence_timing_ms'])
+            assert r['proper_sequence'] is (lag >= 0)
+            assert r['sequence_indeterminate'] is (lag == 0.0)
+            assert not r['sequence_signal_unstable']
+    # No marker file: the joint-angle timing still runs.
+    mot, _ = _marker_case(0.03)
+    r = _opt().calculate_rotational_torques_refined(mot, hand_speed_peak_time_s=1.25)
+    assert r['sequence_source'] == 'joint_angles' and r['sequence_timing_ms'] < -30
+
+
+def test_the_chart_marks_the_same_marker_peaks():
+    import main
+    mot, r = _marker_case(0.045)
+    ks = main._kinematic_sequence(mot, r)
+    assert abs(ks['peaks']['Torso']['t_ms'] - ks['peaks']['Pelvis']['t_ms'] - r['sequence_timing_ms']) < 0.2
+    assert ks['tie_ms'] == 15.0 and ks['warning'] is None
+
+
+def test_no_made_up_arm_gap():
+    # Without an arm_flex coordinate every swing read "torso + 1 frame" (16.7 ms).
+    mot, r = _marker_case(0.045, arm_lag_s=0.080)
+    pk = r['segment_peak_frames']
+    assert abs((pk['Lead Arm'] - pk['Torso']) / 60.0 - 0.035) < 0.008     # the chart's arm curve is real
+    assert r['torso_arm_sequence_gap_ms'] == 0.0
+    r = _opt().calculate_rotational_torques_refined(mot, hand_speed_peak_time_s=1.25)   # no arm data at all
+    assert r['torso_arm_sequence_gap_ms'] == 0.0
+
+
+def test_a_trunk_flip_does_not_void_marker_timing():
+    from metric_evidence import build_metric_evidence
+    ctx = {'ik_branch_jumps': {'lumbar_rotation': [1.1]}, 'torso_signal_unstable': True}
+    m = {'peak_pelvis_omega_3d_deg_s': 600.0, 'max_hand_speed_mph': 20.0}
+    ev = lambda **k: build_metric_evidence({'metrics': m, '_rotation_context': {**ctx, **k}})
+    assert not ev()['sequence_timing_ms']['reliable']
+    e = ev(sequence_source='trc_markers')
+    assert e['sequence_timing_ms']['reliable'] and not e['peak_pelvis_omega_3d_deg_s']['reliable']
+    e = ev(sequence_source='trc_markers', sequence_signal_unstable=['torso'])
+    assert not e['sequence_timing_ms']['reliable'] and 'marker' in e['sequence_timing_ms']['caveat']
+
+
 if __name__ == '__main__':
     for _n in sorted(dir()):
         if _n.startswith('test_'):

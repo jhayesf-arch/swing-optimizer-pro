@@ -606,6 +606,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const lag = (pk['Pelvis'] && pk['Torso']) ? (pk['Torso'].t_ms - pk['Pelvis'].t_ms) : null;
             const verdict = seq.warning ? `<b>Sequence not measured reliably.</b> ${esc(seq.warning)}`
                 : lag == null ? 'Sequence timing could not be resolved for this capture.'
+                : Math.abs(lag) < (seq.tie_ms || 0) ? `<b>Hips and torso together:</b> they peak within ${Math.round(seq.tie_ms)} ms, too close to say which leads. The goal is hips first.`
                 : lag > 0 ? `<b>Proper sequence:</b> hips peak ${Math.round(lag)} ms before the torso.`
                 : `<b>Sequence flag:</b> the torso peaks ${Math.abs(Math.round(lag))} ms before the hips.`;
             seqHtml = `<svg class="pr-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Kinematic sequence">${axis}${contact}${lines}</svg><div class="pr-legend">${legend}</div><p class="pr-note">${verdict} Arm and hand timing is indicative only.</p>`;
@@ -1653,9 +1654,12 @@ document.addEventListener('DOMContentLoaded', () => {
         const pk = seq.peaks || {};
         const lag = (pk['Pelvis'] && pk['Torso']) ? (pk['Torso'].t_ms - pk['Pelvis'].t_ms) : null;
         const proper = lag != null && lag > 0;
+        const together = lag != null && Math.abs(lag) < (seq.tie_ms || 0);
         const cap = document.getElementById('kinematic-caption');
         cap.innerHTML = seq.warning
             ? `<span class="val-warn" style="font-weight:500;">Sequence not measured reliably</span> <span class="text-muted">— ${seq.warning}</span>`
+            : together
+            ? `<span class="val-warn" style="font-weight:500;">Hips and torso together</span> <span class="text-muted">— they peak within ${Math.round(seq.tie_ms)}ms of each other, too close to say which leads. The goal is hips first. Arm and hand timing is indicative only at this capture rate.</span>`
             : proper
             ? `<span class="val-good" style="font-weight:600;">Proper sequence</span> <span class="text-muted">— hips peak ${Math.round(lag)}ms before the torso, building speed up the chain. Arm and hand timing is indicative only at this capture rate.</span>`
             : (lag == null

@@ -41,6 +41,10 @@ MAX_WRIST_SPEED_MPS = 22.0
 # 1003_7: proper sequence at 120 Hz, reversed at 240 Hz). Each is the old frame
 # count at 120 Hz, OpenCap's usual capture rate, expressed in seconds.
 SEQUENCE_TOL_S = 1.0 / 120.0      # peak-order tolerance and "indeterminate" cut-off (~8 ms)
+# The same cut-off for marker-based timing. Lab swings replayed at 75 Hz with
+# 5-10 mm of added marker error moved the hip-to-torso gap by 4-9 ms (typical),
+# so peaks closer than one 60 fps frame are called together, not in an order.
+SEQUENCE_TIE_S = 0.015
 SURGE_HALF_S = 3.0 / 120.0        # half-width of a local peak in the surge check (25 ms)
 CLIP_MIN_S = 3.0 / 120.0          # a joint-stop clip holds its value at least this long
 LUMBAR_SNAP_DEG_S = 30.0 * 120.0  # lumbar change faster than this is an IK snap (30 deg/frame at 120 Hz)
@@ -1011,7 +1015,10 @@ def assess_capture_quality(rotation: dict, dims: dict, has_markers: bool,
         score -= 20
         reasons.append(f"weak pelvis rotation ({peak_dgs:.0f}°/s) for a full swing")
 
-    if (rotation or {}).get('sequence_indeterminate'):
+    # Peaks that come together are a finding about the swing, not a poor capture,
+    # when the timing was read from markers.
+    if ((rotation or {}).get('sequence_indeterminate')
+            and rotation.get('sequence_source') != 'trc_markers'):
         score -= 15
         reasons.append("sequence order is indeterminate at this capture rate")
 
@@ -1399,7 +1406,8 @@ class RefinedHittingOptimizer:
 
     def calculate_rotational_torques_refined(self, data: pd.DataFrame, wrist_speed_mps: float = 0.0,
                                              hand_speed_peak_time_s: float = 0.0,
-                                             marker_separation: Optional[Dict] = None) -> Dict:
+                                             marker_separation: Optional[Dict] = None,
+                                             marker_sequence: Optional[Dict] = None) -> Dict:
         data = fill_gaps(data)
         dt = data['time'].diff().mean()
         fs = 1.0 / dt if dt > 0 else 60.0
@@ -1719,16 +1727,43 @@ class RefinedHittingOptimizer:
         # This prevents large pre-swing setup movements (arms loading, etc.) from
         # stealing the global argmax and producing -200 to -700ms phantom lags.
         _search_half = int(0.20 * fs)   # 200ms each side
-        thr_lo = max(swing_start, peak_hip_frame - _search_half)
-        thr_hi = min(len(torso_om3d), peak_hip_frame + _search_half + 1)
-        peak_shoulder_frac = _subframe_peak(torso_om3d[thr_lo:thr_hi], 0) + thr_lo
+        # The two signals whose peaks are timed: hip line and shoulder line from the
+        # markers when there are any, OpenSim joint angles otherwise. Same search
+        # windows either way, and only while the segment turns with the swing.
+        seq_pelvis, seq_torso = _pel_fwd, torso_om3d
+        seq_hip_frac, sequence_source = peak_hip_frac, 'joint_angles'
+        if marker_sequence is not None:
+            _on_mot = lambda k: np.interp(_times, marker_sequence['time'], marker_sequence[k])
+            _mp = np.maximum(swing_dir * _on_mot('pelvis_omega'), 0.0)
+            _mt = np.maximum(swing_dir * _on_mot('torso_omega'), 0.0)
+            # Markers and angles describe the same hips. If the marker hip line barely
+            # turns while the model's does, the files don't match: keep the angles.
+            if (_mp[_pel_lo:_pel_hi].max(initial=0.0) > 0.4 * _pel_fwd[_ph]
+                    and _mt[_pel_lo:_pel_hi].max(initial=0.0) > 0.0):
+                seq_pelvis, seq_torso, sequence_source = _mp, _mt, 'trc_markers'
+                _sh = _window_peak(seq_pelvis, _pel_lo, _pel_hi)
+                seq_hip_frac = _subframe_peak(seq_pelvis[:_sh + 2], _sh)
+        seq_hip_frame = int(round(seq_hip_frac))
+        thr_lo = max(swing_start, seq_hip_frame - _search_half)
+        thr_hi = min(len(seq_torso), seq_hip_frame + _search_half + 1)
+        peak_shoulder_frac = _subframe_peak(seq_torso[thr_lo:thr_hi], 0) + thr_lo
 
         peak_shoulder_frame = int(round(peak_shoulder_frac))
         # Bound the arm peak the same way as the thorax. Left unbounded it caught
         # arbitrary local maxima anywhere in the trial (observed 129-640ms on
         # consecutive swings from one athlete), which is noise, not sequencing.
-        if np.sum(np.abs(arm_omega_sw)) > 0:
-            _arm_abs = np.abs(arm_omega)
+        # OpenCap's shoulder model has no arm_flex coordinate. The fallback of
+        # "torso + 1 frame" was then reported as a measured 16.7 ms gap on every
+        # swing. The chart now draws the lead arm from its markers. No gap is reported
+        # from them: on one hitter's eleven swings it ran from -53 to +151 ms.
+        _marker_arm = (marker_sequence or {}).get(f'arm_omega_{lead_arm_side}')
+        seq_arm = None
+        if sequence_source == 'trc_markers' and _marker_arm is not None:
+            seq_arm = np.interp(_times, marker_sequence['time'], _marker_arm)
+        elif np.sum(np.abs(arm_omega_sw)) > 0:
+            seq_arm = np.abs(arm_omega)
+        if seq_arm is not None:
+            _arm_abs = seq_arm
             arm_lo = max(swing_start, peak_hip_frame - _search_half)
             arm_hi = min(len(_arm_abs), peak_hip_frame + _search_half + 1)
             peak_arm_frac = (_subframe_peak(_arm_abs[arm_lo:arm_hi], 0) + arm_lo
@@ -1736,7 +1771,7 @@ class RefinedHittingOptimizer:
         else:
             peak_arm_frac = peak_shoulder_frac + 1.0
 
-        sequence_timing_ms = float((peak_shoulder_frac - peak_hip_frac) * dt * 1000.0)
+        sequence_timing_ms = float((peak_shoulder_frac - seq_hip_frac) * dt * 1000.0)
 
         # A segment speeds up once and slows once in a swing. A signal that surges,
         # nearly stops and surges again inside the swing is tracking, not motion:
@@ -1760,21 +1795,24 @@ class RefinedHittingOptimizer:
         torso_peak_at_edge = bool(peak_shoulder_frame >= thr_hi - 1 - _edge)
 
         # Resolution uncertainty flags:
-        # 1. Timing within ±SEQUENCE_TOL_S (~8 ms; was ±1 frame, so it depended on
+        # 1. Timing within the tolerance (15 ms from markers, ~8 ms from angles; was ±1 frame, so it depended on
         #    the frame rate) → order cannot be distinguished.
         # 2. Peak pelvis omega < 120 deg/s → too weak a movement to sequence-analyze
         #    (check swing, practice move, or noisy capture).
-        _tol_ms = SEQUENCE_TOL_S * 1000.0
+        _seq_tol_s = SEQUENCE_TIE_S if sequence_source == 'trc_markers' else SEQUENCE_TOL_S
+        _tol_ms = _seq_tol_s * 1000.0
         _peak_pelvis_dgs = float(_pel_fwd[_ph]) * 180.0 / np.pi
         sequence_indeterminate = bool(
             abs(sequence_timing_ms) < _tol_ms or
             _peak_pelvis_dgs < 120.0
         )
 
-        frame_tol = SEQUENCE_TOL_S * fs   # in frames, for the fractional peak indices
+        frame_tol = _seq_tol_s * fs   # in frames, for the fractional peak indices
         proper_sequence = bool(
-            (peak_hip_frac - frame_tol) <= peak_shoulder_frac and
-            peak_shoulder_frac <= (peak_arm_frac + frame_tol)
+            (seq_hip_frac - frame_tol) <= peak_shoulder_frac and
+            # Arm timing decides nothing when read from markers: it is shown, but
+            # too scattered at phone frame rates to fail a swing on.
+            (sequence_source == 'trc_markers' or peak_shoulder_frac <= (peak_arm_frac + frame_tol))
         )
 
         # =========================================================================
@@ -2020,7 +2058,8 @@ class RefinedHittingOptimizer:
         # ── Torso → lead arm sequence gap (Kwon et al. 2013) ─────────────────────
         # sequence_timing_ms already reports pelvis→torso; this is the next link.
         # Both use the same sub-frame peaks, so the two gaps sum to pelvis→arm.
-        torso_arm_gap_ms = float((peak_arm_frac - peak_shoulder_frac) * dt * 1000.0)
+        torso_arm_gap_ms = (float((peak_arm_frac - peak_shoulder_frac) * dt * 1000.0)
+                            if seq_arm is not None and sequence_source != 'trc_markers' else 0.0)
 
         # ── Pelvis rotation at contact (Welch 1995; Fortenbaugh 2011) ────────────
         # The ABSOLUTE pelvis orientation at contact, which is what the literature's
@@ -2072,6 +2111,9 @@ class RefinedHittingOptimizer:
         _win_hi = min(len(pelvis_om3d), _chk_end)
         pelvis_signal_unstable = bool(_surges(pelvis_om3d, _win_lo, _win_hi))
         torso_signal_unstable = bool(_surges(torso_om3d, _win_lo, _win_hi))
+        # The sequence is judged on the signals it was read from.
+        sequence_signal_unstable = [name for name, sig in (('hips', seq_pelvis), ('torso', seq_torso))
+                                    if _surges(sig, _win_lo, _win_hi)]
         return {
             'peak_hip_torque_Nm': float(peak_hip_torque),
             'peak_shoulder_torque_Nm': float(peak_shoulder_torque),
@@ -2108,17 +2150,18 @@ class RefinedHittingOptimizer:
             # computed from. A separate proxy for the chart drifts out of agreement
             # with the metric — it previously rendered the sequence reversed.
             'segment_omega': {
-                'Pelvis': pelvis_om3d,
-                'Torso': torso_om3d,
+                'Pelvis': seq_pelvis if sequence_source == 'trc_markers' else pelvis_om3d,
+                'Torso': seq_torso,
                 # Absolute = parent + relative, matching the thorax convention above.
-                'Lead Arm': np.abs(thorax_abs_omega + arm_omega),
+                'Lead Arm': (seq_arm if sequence_source == 'trc_markers' and seq_arm is not None
+                             else np.abs(thorax_abs_omega + arm_omega)),
                 'Hands/Bat': np.abs(thorax_abs_omega + arm_omega + elb_omega),
             },
             # Peak frames as the sequence METRIC found them — sub-frame interpolated
             # and bounded to ±200ms of the pelvis peak. The chart must mark these
             # exact frames, or it will contradict the Sequence Quality it sits next to.
             'segment_peak_frames': {
-                'Pelvis': peak_hip_frac,
+                'Pelvis': seq_hip_frac,
                 'Torso': peak_shoulder_frac,
                 'Lead Arm': peak_arm_frac,
             },
@@ -2145,6 +2188,9 @@ class RefinedHittingOptimizer:
             'pelvis_signal_unstable': pelvis_signal_unstable,
             'torso_signal_unstable': torso_signal_unstable,
             'torso_peak_at_edge': torso_peak_at_edge,
+            'sequence_source': sequence_source,
+            'sequence_tolerance_ms': float(_tol_ms),
+            'sequence_signal_unstable': sequence_signal_unstable,
             'ik_branch_jumps': (detect_ik_branch_jumps(data, swing_start, end_frame=_chk_end)
                                 if _HAS_EVIDENCE else {}),
             'lead_arm_side': lead_arm_side,
@@ -2841,76 +2887,65 @@ class RefinedHittingOptimizer:
             return {'reason': f'{type(e).__name__}: {e}'}
         return out
 
-    def _calculate_trc_sequence_timing(self, trc_data: pd.DataFrame, mot_data: pd.DataFrame) -> Optional[Dict]:
-        """Compute pelvis-to-torso sequence timing (ms) from TRC marker velocities.
-        Uses hip joint center midpoint for pelvis and thorax proximal marker for torso.
-        Returns dict with keys: timing_ms, proper_sequence, indeterminate.
-        Positive timing_ms = pelvis peaks before torso (correct sequence)."""
-        from scipy.signal import butter, filtfilt, savgol_filter
-        t = trc_data['Time'].values if 'Time' in trc_data.columns else trc_data['time'].values
-        dt = np.diff(t).mean()
-        fs = 1.0 / dt
+    @staticmethod
+    def calculate_marker_sequence(trc_data: Optional[pd.DataFrame]) -> Optional[Dict]:
+        """Hip-line and shoulder-line turning speed about the vertical, from markers.
 
-        def filt(arr):
-            b, a = butter(4, min(15.0 / (0.5 * fs), 0.99), btype='low')
-            return filtfilt(b, a, arr)
+        Sequence timing is read from these. It used to come from OpenSim joint
+        angles (pelvis_rotation + lumbar_rotation), which
+          - adds rotations about two different axes, so it is only right for an
+            upright trunk, and a hitter leans;
+          - depends on lumbar_rotation, which is unreliable on OpenCap output (see
+            calculate_marker_separation);
+          - was smoothed twice (15 Hz filter, then a 100 ms polynomial), which moved
+            single peaks by up to ~20 ms on lab swings.
+        On eight OpenCap swings it put the torso 35 ms ahead of the hips where the
+        markers say 9 ms. Here the angle is filtered once and differentiated.
 
-        def speed_mag(cx, cy, cz):
-            w = max(11, int(0.1 * fs) | 1)
-            vx = savgol_filter(filt(cx), w, 3, deriv=1, delta=dt)
-            vy = savgol_filter(filt(cy), w, 3, deriv=1, delta=dt)
-            vz = savgol_filter(filt(cz), w, 3, deriv=1, delta=dt)
-            return np.sqrt(vx**2 + vy**2 + vz**2)
-
-        # Pelvis: midpoint of hip joint centers
-        pelvis_cols = [('RASI','LASI'), ('rhjc','lhjc'), ('RHip','LHip')]
-        pelvis_spd = None
-        for r, l in pelvis_cols:
-            if f'{r}_X' in trc_data.columns and f'{l}_X' in trc_data.columns:
-                cx = (trc_data[f'{r}_X'].values + trc_data[f'{l}_X'].values) / 2
-                cy = (trc_data[f'{r}_Y'].values + trc_data[f'{l}_Y'].values) / 2
-                cz = (trc_data[f'{r}_Z'].values + trc_data[f'{l}_Z'].values) / 2
-                pelvis_spd = speed_mag(cx, cy, cz)
-                break
-
-        # Thorax: CLAV or STRN marker
-        thorax_spd = None
-        for m in ['CLAV', 'STRN', 'C7', 'T10']:
-            if f'{m}_X' in trc_data.columns:
-                thorax_spd = speed_mag(trc_data[f'{m}_X'].values, trc_data[f'{m}_Y'].values, trc_data[f'{m}_Z'].values)
-                break
-
-        if pelvis_spd is None or thorax_spd is None:
+        Positive = counter-clockwise seen from above, the sign of pelvis_rotation.
+        Returns None when the markers are missing; the caller falls back to angles.
+        """
+        if trc_data is None or len(trc_data) < 20 or not HAS_SCIPY:
             return None
 
-        # Find swing start from mot fp_10_time, mapped to TRC time base.
-        # Limit search to ≤400ms before peak, same constraint as joint-angle path.
-        fp_time = mot_data.attrs.get('fp_10_time', t[len(t)//3])
-        fp_idx = int(np.argmin(np.abs(t - fp_time)))
+        def line(*pairs):
+            for left, right in pairs:
+                if all(f'{m}_{a}' in trc_data.columns for m in (left, right) for a in 'XZ'):
+                    return np.column_stack([trc_data[f'{left}_{a}'].values.astype(float)
+                                            - trc_data[f'{right}_{a}'].values.astype(float)
+                                            for a in 'XZ']), (left, right)
+            return None, None
 
-        # Pelvis peak: bounded search forward from fp_idx
-        _max_frames = int(0.40 * fs)
-        search_end = min(len(pelvis_spd), fp_idx + _max_frames + int(0.5*fs))
-        peak_pelvis = fp_idx + int(np.argmax(pelvis_spd[fp_idx:search_end]))
+        hips, hip_names = line(('L.ASIS_study', 'r.ASIS_study'), ('l_ASIS', 'r_ASIS'),
+                               ('LASI', 'RASI'), ('LHip', 'RHip'))
+        shoulders, sh_names = line(('L_shoulder_study', 'r_shoulder_study'), ('l_shoulder', 'r_shoulder'),
+                                   ('L_shoulder', 'R_shoulder'), ('LShoulder', 'RShoulder'))
+        if hips is None or shoulders is None:
+            return None
+        t = trc_data['Time'].values.astype(float)
+        dt = float(np.median(np.diff(t)))
+        if not np.isfinite(dt) or dt <= 0:
+            return None
 
-        # Thorax peak: constrained to ±200ms around pelvis peak (same as joint-angle path)
-        _search_half = int(0.20 * fs)
-        thr_lo = max(fp_idx, peak_pelvis - _search_half)
-        thr_hi = min(len(thorax_spd), peak_pelvis + _search_half + 1)
-        peak_thorax = thr_lo + int(np.argmax(thorax_spd[thr_lo:thr_hi]))
+        def turn_rate(v):
+            angle = np.unwrap(-np.arctan2(v[:, 1], v[:, 0]))
+            return np.gradient(butter_lowpass_filter(angle, 15.0, 1.0 / dt), dt)
 
-        timing_ms = float((peak_thorax - peak_pelvis) * dt * 1000.0)
-        frame_ms = dt * 1000.0
-        peak_pelvis_spd = float(pelvis_spd[peak_pelvis])
+        def arm_rate(side):
+            """3-D turning speed of one upper arm (shoulder to elbow), rad/s."""
+            S = side.upper()
+            for sh, el in ((f'{S}Shoulder', f'{S}Elbow'), (f'{side}_shoulder', f'{side}_lelbow')):
+                if all(f'{m}_{a}' in trc_data.columns for m in (sh, el) for a in 'XYZ'):
+                    v = np.column_stack([butter_lowpass_filter(
+                        trc_data[f'{el}_{a}'].values.astype(float)
+                        - trc_data[f'{sh}_{a}'].values.astype(float), 15.0, 1.0 / dt) for a in 'XYZ'])
+                    u = v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9)
+                    return np.linalg.norm(np.gradient(u, dt, axis=0), axis=1)
+            return None
 
-        # Indeterminate when: timing within 1 frame OR pelvis speed too low (weak movement)
-        indeterminate = bool(abs(timing_ms) < frame_ms or peak_pelvis_spd < 0.10)
-
-        return {
-            'timing_ms': timing_ms,
-            'proper_sequence': bool(timing_ms >= 0),  # positive = pelvis peaked first = correct
-            'indeterminate': indeterminate,
-        }
+        return {'time': t, 'pelvis_omega': turn_rate(hips), 'torso_omega': turn_rate(shoulders),
+                'arm_omega_l': arm_rate('l'), 'arm_omega_r': arm_rate('r'),
+                'markers_used': {'hips': hip_names, 'shoulders': sh_names}}
 
     def comprehensive_diagnosis(self, kinematics: pd.DataFrame, filename: str, trc_data: pd.DataFrame = None, verbose: bool = False,
                                 model_path: Optional[str] = None) -> Dict:
@@ -2922,7 +2957,8 @@ class RefinedHittingOptimizer:
         rotation = self.calculate_rotational_torques_refined(
             kinematics, wrist_speed_mps=wrist_speed_mps,
             hand_speed_peak_time_s=trc_metrics.get('hand_contact_time_s', 0.0),
-            marker_separation=self.calculate_marker_separation(trc_data))
+            marker_separation=self.calculate_marker_separation(trc_data),
+            marker_sequence=self.calculate_marker_sequence(trc_data))
         stride = self.calculate_stride_refined(kinematics, rotation, trc_data=trc_data)
         hand_speed = self.estimate_hand_speed(rotation, trc_metrics)
         lower_body = self.calculate_lower_body_kinematics(kinematics)
@@ -2932,12 +2968,6 @@ class RefinedHittingOptimizer:
                                         stride['plant_frame'] if stride else None, rotation)
         linear_id  = self.calculate_linear_inverse_dynamics(kinematics, rotation, stance_axes)
         weight_shift = self.calculate_weight_shift(kinematics, plant_frame, rotation, stance_axes)
-
-        # Note: the TRC-based sequence timing override was removed. The joint-angle
-        # path now uses absolute thorax velocity (pelvis_rotation + lumbar_rotation)
-        # with a ±400ms bounded search window — the root causes of the original
-        # unreliable values. The TRC path measured translational marker speed, not
-        # angular velocity, which made it less accurate than the corrected joint-angle path.
 
         # GRF estimation from whole-body CoM (requires TRC markers).
         # Prep pass: the CoM computation reads midHip, which some pipelines emit
@@ -3421,6 +3451,8 @@ class RefinedHittingOptimizer:
              'pelvis_signal_unstable': bool(rotation.get('pelvis_signal_unstable')) if rotation else False,
              'torso_signal_unstable': bool(rotation.get('torso_signal_unstable')) if rotation else False,
              'torso_peak_at_edge': bool(rotation.get('torso_peak_at_edge')) if rotation else False,
+             'sequence_source': (rotation or {}).get('sequence_source', 'joint_angles'),
+             'sequence_signal_unstable': (rotation or {}).get('sequence_signal_unstable') or [],
              'lead_arm_side': rotation.get('lead_arm_side', 'l') if rotation else 'l',
              'sample_rate_hz': rotation.get('sample_rate_hz') if rotation else None})
         findings, recommendations = _gate_findings(findings, recommendations, _finding_blocks, _evidence)
@@ -4029,7 +4061,7 @@ class RefinedHittingOptimizer:
             'unit': 'ms lag',
             'description': 'Proximal-to-distal sequencing: Pelvis → Torso → Arms in correct order and timing.',
             **(({'indeterminate': True,
-                 'indeterminate_reason': 'Timing difference is within 1-frame resolution (≤17ms at 60Hz). Sequence direction cannot be determined from this capture rate.'}
+                 'indeterminate_reason': 'The hips and torso peak too close together to say which came first on video capture.'}
                 if rotation and rotation.get('sequence_indeterminate') else {})),
         }
 

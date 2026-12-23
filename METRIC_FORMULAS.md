@@ -116,7 +116,10 @@ which is what the literature reports and what sequences peak in the correct orde
   matters more for bat speed than the static number above.
 
 ### `sequence_timing_ms`
-- **Inputs:** filtered `pelvis_omega`, `thorax_abs_omega`.
+- **Inputs:** turning speed about the vertical of the hip line (`L.ASIS_study`–`r.ASIS_study`)
+  and shoulder line (`L_shoulder_study`–`r_shoulder_study`) from the `.trc`: angle, one 15 Hz
+  filter, derivative. Without a `.trc`: `pelvis_omega` and `thorax_abs_omega` from joint angles.
+- **Precision:** about ±4–9 ms at 60–75 fps. Under 15 ms counts as "together".
 - **Formula:** find the frame index of each peak with a sub-frame quadratic fit
   (~1 ms resolution instead of 17 ms), then:
   `Δt_ms = (peak_thorax_frac − peak_pelvis_frac) · dt · 1000`.
@@ -124,12 +127,14 @@ which is what the literature reports and what sequences peak in the correct orde
   of the kinetic chain.
 
 ### `torso_arm_sequence_gap_ms`
+- **Reported only without markers.** Marker timing of the arm scattered by 200 ms on one hitter.
 - **Formula:** same sub-frame method, `(peak_arm_frac − peak_thorax_frac) · dt · 1000`.
 - **Meaning:** How long after your torso peaks your lead arm peaks — the second
   link of the chain.
 
 ### `proper_sequence`
-- **Formula:** `pelvis_peak ≤ thorax_peak ≤ arm_peak` with ±1-frame tolerance.
+- **Formula:** `pelvis_peak ≤ thorax_peak` with 15 ms tolerance (from markers). From joint angles:
+  `pelvis_peak ≤ thorax_peak ≤ arm_peak` with ~8 ms.
 - **Meaning:** True when everything fires in the right order (proximal to
   distal); false if the order is broken.
 

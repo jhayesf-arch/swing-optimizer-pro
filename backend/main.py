@@ -378,8 +378,11 @@ def _kinematic_sequence(mot_df, rotation=None, max_points: int = 72) -> dict:
     # The torso, lead-arm and hand curves are all built on the torso's rotation,
     # so when that signal is corrupt they share its spike: say so on the chart
     # rather than show a sequence verdict.
-    unstable = [seg for seg, key in (('hips', 'pelvis_signal_unstable'),
-                                     ('trunk', 'torso_signal_unstable')) if rotation.get(key)]
+    if rotation.get('sequence_source') == 'trc_markers':
+        unstable = list(rotation.get('sequence_signal_unstable') or [])
+    else:
+        unstable = [seg for seg, key in (('hips', 'pelvis_signal_unstable'),
+                                         ('trunk', 'torso_signal_unstable')) if rotation.get(key)]
     warning = None
     if unstable:
         warning = (f'Tracking of the {" and ".join(unstable)} was unstable in this swing '
@@ -389,7 +392,9 @@ def _kinematic_sequence(mot_df, rotation=None, max_points: int = 72) -> dict:
         warning = ('The torso was still speeding up at the end of the window analysed, '
                    'so its true peak, and the sequence timing, were not captured.')
     return {'time_ms': time_ms, 'series': out_series, 'peaks': peaks,
-            'contact_ms': contact['t_ms'], 'units': 'deg/s', 'warning': warning}
+            'contact_ms': contact['t_ms'], 'units': 'deg/s', 'warning': warning,
+            # Peaks closer than this are "together", not in an order.
+            'tie_ms': rotation.get('sequence_tolerance_ms')}
 
 
 def _hand_peak_time(trc_df):
