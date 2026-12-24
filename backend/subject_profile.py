@@ -325,6 +325,9 @@ def aggregate_swings(
         kept = [v for i, v in enumerate(vals) if i not in outliers]
         if not kept:  # every value flagged (degenerate) — fall back to all
             kept, outliers = vals, set()
+        step = star_step(key, level)
+        if key == "sequence_quality" and any((s.get("metrics") or {}).get("sequence_method") == "video" for s in usable):
+            step = 25.0     # the video timing's own scale: 0 to 25 ms is "together" to full marks
         stats[key] = {
             "mean": statistics.fmean(kept),
             "median": statistics.median(kept),
@@ -333,7 +336,8 @@ def aggregate_swings(
             "max": max(kept),
             "n_used": len(kept),
             "n_excluded": len(outliers),
-            "consistency": _consistency(kept, star_step(key, level)),
+            "consistency": _consistency(kept, step),
+            "step": step,
             "values": [_round_smart(v) for v in vals],
             # swing numbers (1-based) whose value was excluded from the average
             "excluded_swings": sorted(usable[idxs[i]]["index"] for i in outliers),
@@ -377,7 +381,7 @@ def aggregate_swings(
             "badge": rater._rating_to_badge(avg_stars),
             # spread across swings — the coaching signal a single swing can't show
             "consistency": st["consistency"],
-            "variation": variation(key, st["mean"], st["std"], st["n_used"], star_step(key, level)),
+            "variation": variation(key, st["mean"], st["std"], st["n_used"], st["step"]),
             "range": [_round_smart(st["min"]), _round_smart(st["max"])],
             "n_swings": st["n_used"],
         }

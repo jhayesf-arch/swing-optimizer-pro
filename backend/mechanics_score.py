@@ -156,11 +156,19 @@ def compute_mechanics_score(metrics: Dict, dims: Dict, evidence: Dict, skill_lev
         part('sequencing', 'Sequencing', 0.25, 'A', 'Nakata et al. 2014; Taguchi et al. 2023; Escamilla et al. 2009; Welch et al. 1995',
              lag, 'ms', 0, f'pelvis peaks {lo}-{hi} ms before torso', why)
     else:
-        s = _ramp(lag, [(-40, 0), (0, 30), (lo, 100), (hi, 100), (hi + 60, 55), (hi + 140, 25)])
+        video = metrics.get('sequence_method') == 'video'
+        if video:
+            # When the hips START, read from video, which the published peak-to-peak
+            # windows don't describe. Full marks span most lab-measured swings of
+            # nine hitters (middle 80 %: 14-128 ms before the torso; Nov 2026).
+            s = _ramp(lag, [(-40, 0), (0, 40), (25, 100), (130, 100), (220, 60)])
+        else:
+            s = _ramp(lag, [(-40, 0), (0, 30), (lo, 100), (hi, 100), (hi + 60, 55), (hi + 140, 25)])
         if metrics.get('proper_sequence') is False:
             s = min(s, 25.0)          # out of order: the chain is not building from the ground
         part('sequencing', 'Sequencing', 0.25, 'A', 'Nakata et al. 2014; Taguchi et al. 2023; Escamilla et al. 2009; Welch et al. 1995',
-             lag, 'ms', s, f'pelvis peaks {lo}-{hi} ms before torso')
+             lag, 'ms', s, 'hips start 25-130 ms before torso (our lab swings)' if video
+             else f'pelvis peaks {lo}-{hi} ms before torso')
 
     # 2. Hip-shoulder separation (X-factor).
     sep = _num(metrics, 'max_separation_deg')

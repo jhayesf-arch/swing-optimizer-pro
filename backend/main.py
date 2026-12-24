@@ -9,6 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from analyzer import RefinedHittingOptimizer
 from subject_profile import aggregate_swings
+from hip_video import parse_upload as parse_hip_video
 
 try:
     from opensim_id import (run_inverse_dynamics, summarize_id_results,
@@ -32,6 +33,7 @@ MSG_EMPTY_MOT = ("We couldn't read any motion from that .mot file. "
                  "Re-export it from OpenCap and try again.")
 MSG_FAILED = ("Something went wrong analyzing this swing. Please try again, "
               "or try a different capture.")
+MSG_BAD_HIPS = "The hip readings sent with these swings were not valid. Update the upload script and try again."
 MAX_UPLOAD_MB = float(os.environ.get("MAX_UPLOAD_MB", "200"))
 
 
@@ -378,7 +380,7 @@ def _kinematic_sequence(mot_df, rotation=None, max_points: int = 72) -> dict:
     # The torso, lead-arm and hand curves are all built on the torso's rotation,
     # so when that signal is corrupt they share its spike: say so on the chart
     # rather than show a sequence verdict.
-    if rotation.get('sequence_source') == 'trc_markers':
+    if rotation.get('sequence_source') in ('trc_markers', 'video', 'video_missing'):
         unstable = list(rotation.get('sequence_signal_unstable') or [])
     else:
         unstable = [seg for seg, key in (('hips', 'pelvis_signal_unstable'),
@@ -388,13 +390,18 @@ def _kinematic_sequence(mot_df, rotation=None, max_points: int = 72) -> dict:
         warning = (f'Tracking of the {" and ".join(unstable)} was unstable in this swing '
                    '(the rotation speed surged, nearly stopped and surged again), so the '
                    'peaks below are not a reliable sequence.')
+    elif rotation.get('sequence_source') == 'video_missing':
+        warning = ('The hip turn could not be read from this swing\'s video, so its timing is left out. '
+                   'The curves below come from the phone markers, which miss the start of the hip turn.')
     elif rotation.get('torso_peak_at_edge'):
         warning = ('The torso was still speeding up at the end of the window analysed, '
                    'so its true peak, and the sequence timing, were not captured.')
     return {'time_ms': time_ms, 'series': out_series, 'peaks': peaks,
             'contact_ms': contact['t_ms'], 'units': 'deg/s', 'warning': warning,
             # Peaks closer than this are "together", not in an order.
-            'tie_ms': rotation.get('sequence_tolerance_ms')}
+            'tie_ms': rotation.get('sequence_tolerance_ms'),
+            # Set when the hips were read from video: ms the hips start before the torso.
+            'lead_ms': rotation.get('sequence_lead_ms')}
 
 
 def _hand_peak_time(trc_df):
@@ -766,6 +773,7 @@ async def analyze_batch(
     handedness: str = Form(None),
     athlete_id: int = Form(None),
     label: str = Form(None),
+    hip_video: str = Form(None),
 ):
     """Analyze several swings for one athlete and return every per-swing report
     plus an averaged view (outliers excluded) with swing-to-swing consistency.
@@ -799,6 +807,13 @@ async def analyze_batch(
             if rp:
                 ref_by_stem[reference_stem(rf.filename)] = rp
 
+        # Hip turn read from each swing's video on the coach's computer: numbers only,
+        # the videos themselves are never sent (tools/upload_history.py).
+        try:
+            hips = parse_hip_video(hip_video) if hip_video else {}
+        except (ValueError, KeyError, TypeError):
+            return JSONResponse(status_code=400, content={"success": False, "error": MSG_BAD_HIPS})
+
         swings, errors = [], []
         for uf in mots:
             name = _safe_name(uf.filename)
@@ -818,7 +833,8 @@ async def analyze_batch(
                 trc_data = opt.load_trc_file(trc_path) if trc_path else None
                 kin, trc_data = _crop_to_swing(kin, trc_data)
                 diag = opt.comprehensive_diagnosis(kin, name, trc_data=trc_data,
-                                                   model_path=model_path or ENV_MODEL)
+                                                   model_path=model_path or ENV_MODEL,
+                                                   hip_video=hips.get(stem.lower(), 'missing') if hips else None)
                 rep = diag.get("phase_report", {})
 
                 # Kinematic sequence is small and worth having per swing; skeleton

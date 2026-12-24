@@ -606,6 +606,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const lag = (pk['Pelvis'] && pk['Torso']) ? (pk['Torso'].t_ms - pk['Pelvis'].t_ms) : null;
             const verdict = seq.warning ? `<b>Sequence not measured reliably.</b> ${esc(seq.warning)}`
                 : lag == null ? 'Sequence timing could not be resolved for this capture.'
+                : seq.lead_ms != null ? videoLeadText(seq, 'b')
                 : Math.abs(lag) < (seq.tie_ms || 0) ? `<b>Hips and torso together:</b> they peak within ${Math.round(seq.tie_ms)} ms, too close to say which leads. The goal is hips first.`
                 : lag > 0 ? `<b>Proper sequence:</b> hips peak ${Math.round(lag)} ms before the torso.`
                 : `<b>Sequence flag:</b> the torso peaks ${Math.abs(Math.round(lag))} ms before the hips.`;
@@ -1101,7 +1102,13 @@ document.addEventListener('DOMContentLoaded', () => {
                     findings: [], recommendations: [],
                     skeleton_frames: first.skeleton_frames,
                     bones: first.bones,
-                    kinematic_sequence: first.kinematic_sequence,
+                    // One real swing's curves. With video-read hips: a swing that has them,
+                    // captioned with the player's average timing.
+                    kinematic_sequence: (() => {
+                        const v = swings.find(s => s.kinematic_sequence?.lead_ms != null);
+                        const ms = avg.dimensions?.sequence_quality?.value;
+                        return v && ms != null ? { ...v.kinematic_sequence, lead_ms: ms } : first.kinematic_sequence;
+                    })(),
                     grf_estimation: {},
                     // Per-swing evidence blocks were assembled from server output but
                     // never made it into these wrappers, so tiles rendered without
@@ -1654,16 +1661,19 @@ document.addEventListener('DOMContentLoaded', () => {
         const lag = (pk['Pelvis'] && pk['Torso']) ? (pk['Torso'].t_ms - pk['Pelvis'].t_ms) : null;
         const proper = lag != null && lag > 0;
         const together = lag != null && Math.abs(lag) < (seq.tie_ms || 0);
+        const markerNote = seq.tie_ms === 15 ? ' Phone markers miss the start of the hip turn, so the hips can look later than they are.' : '';
         const cap = document.getElementById('kinematic-caption');
         cap.innerHTML = seq.warning
             ? `<span class="val-warn" style="font-weight:500;">Sequence not measured reliably</span> <span class="text-muted">— ${seq.warning}</span>`
+            : seq.lead_ms != null
+            ? videoLeadText(seq, 'span')
             : together
-            ? `<span class="val-warn" style="font-weight:500;">Hips and torso together</span> <span class="text-muted">— they peak within ${Math.round(seq.tie_ms)}ms of each other, too close to say which leads. The goal is hips first. Arm and hand timing is indicative only at this capture rate.</span>`
+            ? `<span class="val-warn" style="font-weight:500;">Hips and torso together</span> <span class="text-muted">— they peak within ${Math.round(seq.tie_ms)}ms of each other, too close to say which leads. The goal is hips first.${markerNote} Arm and hand timing is indicative only at this capture rate.</span>`
             : proper
             ? `<span class="val-good" style="font-weight:600;">Proper sequence</span> <span class="text-muted">— hips peak ${Math.round(lag)}ms before the torso, building speed up the chain. Arm and hand timing is indicative only at this capture rate.</span>`
             : (lag == null
                 ? '<span class="text-muted">Sequence timing could not be resolved for this capture.</span>'
-                : `<span class="val-warn" style="font-weight:500;">Sequence flag</span> <span class="text-muted">— the torso peaks ${Math.abs(Math.round(lag))}ms <em>before</em> the hips rather than after, so the chain isn't building from the ground up. Arm and hand timing is indicative only at this capture rate.</span>`);
+                : `<span class="val-warn" style="font-weight:500;">Sequence flag</span> <span class="text-muted">— the torso peaks ${Math.abs(Math.round(lag))}ms <em>before</em> the hips rather than after, so the chain isn't building from the ground up.${markerNote} Arm and hand timing is indicative only at this capture rate.</span>`);
 
         renderSequenceTimeline(seq, present);
 
@@ -3061,6 +3071,16 @@ document.addEventListener('DOMContentLoaded', () => {
     // Average several swings part by part: a part counts where it was scored.
     // Overall swing-to-swing spread: the word first, then the number.
     function variationText(v) { return `${v.label}: swings vary ${Math.round(v.cv_pct)}% overall`; }
+
+    // Hip timing read from the swing video: when each turn starts, not where it peaks.
+    function videoLeadText(seq, tag) {
+        const ms = Math.round(seq.lead_ms), first = ms >= 15, late = ms <= -15;
+        const head = first ? 'Hips first' : late ? 'Sequence flag' : 'Hips and torso together';
+        const cls = tag === 'span' ? ` class="${first ? 'val-good' : 'val-warn'}" style="font-weight:600;"` : '';
+        const what = first ? `the hips start turning ${ms} ms before the torso` : late
+            ? `the torso starts turning ${-ms} ms before the hips` : 'they start turning within 15 ms of each other';
+        return `<${tag}${cls}>${head}</${tag}> <span class="text-muted">— ${what}, read from the swing video. In our lab swings most hitters are 25–130 ms hips-first.</span>`;
+    }
 
     // Torso → lead arm, the second link of the kinematic sequence. Its own number:
     // not part of the hips → torso timing and not scored. '' when not measured.

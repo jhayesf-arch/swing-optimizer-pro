@@ -804,6 +804,8 @@ class RefinedSwingMetrics:
     # One swing's marker-timed torso-to-lead-arm gap. Too scattered to show for a
     # single swing; subject_profile turns it into the player's median.
     torso_arm_burst_gap_ms: Optional[float] = None
+    # 'video' when the hip turn was read from the video (hip_video.py), else ''.
+    sequence_method: str = ''
     # Pelvis rotation opened from swing start to contact. Single-frame read, so it
     # carries no derivative noise — the most robust metric in this group on
     # markerless data. Welch et al. (1995); Fortenbaugh et al. (2011): 40–75° in pros.
@@ -1021,7 +1023,7 @@ def assess_capture_quality(rotation: dict, dims: dict, has_markers: bool,
     # Peaks that come together are a finding about the swing, not a poor capture,
     # when the timing was read from markers.
     if ((rotation or {}).get('sequence_indeterminate')
-            and rotation.get('sequence_source') != 'trc_markers'):
+            and rotation.get('sequence_source') not in ('trc_markers', 'video')):
         score -= 15
         reasons.append("sequence order is indeterminate at this capture rate")
 
@@ -1410,7 +1412,8 @@ class RefinedHittingOptimizer:
     def calculate_rotational_torques_refined(self, data: pd.DataFrame, wrist_speed_mps: float = 0.0,
                                              hand_speed_peak_time_s: float = 0.0,
                                              marker_separation: Optional[Dict] = None,
-                                             marker_sequence: Optional[Dict] = None) -> Dict:
+                                             marker_sequence: Optional[Dict] = None,
+                                             hip_video=None) -> Dict:
         data = fill_gaps(data)
         dt = data['time'].diff().mean()
         fs = 1.0 / dt if dt > 0 else 60.0
@@ -1746,6 +1749,19 @@ class RefinedHittingOptimizer:
                 seq_pelvis, seq_torso, sequence_source = _mp, _mt, 'trc_markers'
                 _sh = _window_peak(seq_pelvis, _pel_lo, _pel_hi)
                 seq_hip_frac = _subframe_peak(seq_pelvis[:_sh + 2], _sh)
+        # The video's hip turn replaces the marker one: OpenCap's hip markers miss the
+        # early part of the turn (see hip_video.py). It is timed by when each turn
+        # starts (half its peak speed), because the true hip speed has a flat top.
+        video_lead_ms = None
+        if sequence_source == 'trc_markers' and isinstance(hip_video, dict):
+            seq_pelvis = np.radians(np.maximum(np.interp(
+                _times, hip_video['t'], hip_video['hip'], left=0.0, right=0.0), 0.0))
+            _vh = _window_peak(seq_pelvis, _pel_lo, _pel_hi)
+            seq_hip_frac = _subframe_peak(seq_pelvis[:_vh + 2], _vh)
+            video_lead_ms, sequence_source = float(hip_video['lead_ms']), 'video'
+        elif hip_video == 'missing':
+            sequence_source = 'video_missing'
+        from_markers = sequence_source in ('trc_markers', 'video', 'video_missing') and seq_torso is not torso_om3d
         seq_hip_frame = int(round(seq_hip_frac))
         thr_lo = max(swing_start, seq_hip_frame - _search_half)
         thr_hi = min(len(seq_torso), seq_hip_frame + _search_half + 1)
@@ -1762,7 +1778,7 @@ class RefinedHittingOptimizer:
         # subject_profile reports the median when a player's swings agree.
         _marker_arm = (marker_sequence or {}).get(f'arm_omega_{lead_arm_side}')
         seq_arm = None
-        if sequence_source == 'trc_markers' and _marker_arm is not None:
+        if from_markers and _marker_arm is not None:
             seq_arm = np.interp(_times, marker_sequence['time'], _marker_arm)
         elif np.sum(np.abs(arm_omega_sw)) > 0:
             seq_arm = np.abs(arm_omega)
@@ -1770,13 +1786,13 @@ class RefinedHittingOptimizer:
             _arm_abs = seq_arm
             arm_lo = max(swing_start, peak_hip_frame - _search_half)
             arm_hi = min(len(_arm_abs), peak_hip_frame + _search_half + 1)
-            if sequence_source == 'trc_markers' and hand_frame is not None:
+            if from_markers and hand_frame is not None:
                 # The lead arm bursts twice: just before the hands are fastest and
                 # again ~200 ms later in the follow-through (67 of 85 Cuesta swings).
                 # Only the first belongs to the swing.
                 arm_lo = max(swing_start, seq_hip_frame - int(0.05 * fs))
                 arm_hi = min(len(_arm_abs), hand_frame + int(0.05 * fs) + 1)
-            if sequence_source == 'trc_markers' and arm_hi - arm_lo >= 3:
+            if from_markers and arm_hi - arm_lo >= 3:
                 _ab = _window_peak(_arm_abs, arm_lo, arm_hi)
                 peak_arm_frac = _subframe_peak(_arm_abs[:_ab + 2], _ab)
             else:
@@ -1786,6 +1802,8 @@ class RefinedHittingOptimizer:
             peak_arm_frac = peak_shoulder_frac + 1.0
 
         sequence_timing_ms = float((peak_shoulder_frac - seq_hip_frac) * dt * 1000.0)
+        if video_lead_ms is not None:
+            sequence_timing_ms = video_lead_ms
 
         # A segment speeds up once and slows once in a swing. A signal that surges,
         # nearly stops and surges again inside the swing is tracking, not motion:
@@ -1813,7 +1831,7 @@ class RefinedHittingOptimizer:
         #    the frame rate) → order cannot be distinguished.
         # 2. Peak pelvis omega < 120 deg/s → too weak a movement to sequence-analyze
         #    (check swing, practice move, or noisy capture).
-        _seq_tol_s = SEQUENCE_TIE_S if sequence_source == 'trc_markers' else SEQUENCE_TOL_S
+        _seq_tol_s = SEQUENCE_TIE_S if from_markers else SEQUENCE_TOL_S
         _tol_ms = _seq_tol_s * 1000.0
         _peak_pelvis_dgs = float(_pel_fwd[_ph]) * 180.0 / np.pi
         sequence_indeterminate = bool(
@@ -1823,10 +1841,10 @@ class RefinedHittingOptimizer:
 
         frame_tol = _seq_tol_s * fs   # in frames, for the fractional peak indices
         proper_sequence = bool(
-            (seq_hip_frac - frame_tol) <= peak_shoulder_frac and
+            sequence_timing_ms >= -_tol_ms and
             # Arm timing decides nothing when read from markers: it is shown, but
             # too scattered at phone frame rates to fail a swing on.
-            (sequence_source == 'trc_markers' or peak_shoulder_frac <= (peak_arm_frac + frame_tol))
+            (from_markers or peak_shoulder_frac <= (peak_arm_frac + frame_tol))
         )
 
         # =========================================================================
@@ -2073,7 +2091,7 @@ class RefinedHittingOptimizer:
         # sequence_timing_ms already reports pelvis→torso; this is the next link.
         # Both use the same sub-frame peaks, so the two gaps sum to pelvis→arm.
         torso_arm_gap_ms = (float((peak_arm_frac - peak_shoulder_frac) * dt * 1000.0)
-                            if seq_arm is not None and sequence_source != 'trc_markers' else 0.0)
+                            if seq_arm is not None and not from_markers else 0.0)
 
         # ── Pelvis rotation at contact (Welch 1995; Fortenbaugh 2011) ────────────
         # The ABSOLUTE pelvis orientation at contact, which is what the literature's
@@ -2129,7 +2147,7 @@ class RefinedHittingOptimizer:
         torso_arm_burst_gap_ms = None
         sequence_signal_unstable = [name for name, sig in (('hips', seq_pelvis), ('torso', seq_torso))
                                     if _surges(sig, _win_lo, _win_hi)]
-        if (sequence_source == 'trc_markers' and seq_arm is not None and hand_frame is not None
+        if (from_markers and seq_arm is not None and hand_frame is not None
                 and arm_hi - arm_lo >= 3 and not torso_peak_at_edge
                 and 'torso' not in sequence_signal_unstable):
             torso_arm_burst_gap_ms = float((peak_arm_frac - peak_shoulder_frac) * dt * 1000.0)
@@ -2169,10 +2187,10 @@ class RefinedHittingOptimizer:
             # computed from. A separate proxy for the chart drifts out of agreement
             # with the metric — it previously rendered the sequence reversed.
             'segment_omega': {
-                'Pelvis': seq_pelvis if sequence_source == 'trc_markers' else pelvis_om3d,
+                'Pelvis': seq_pelvis if from_markers else pelvis_om3d,
                 'Torso': seq_torso,
                 # Absolute = parent + relative, matching the thorax convention above.
-                'Lead Arm': (seq_arm if sequence_source == 'trc_markers' and seq_arm is not None
+                'Lead Arm': (seq_arm if from_markers and seq_arm is not None
                              else np.abs(thorax_abs_omega + arm_omega)),
                 'Hands/Bat': np.abs(thorax_abs_omega + arm_omega + elb_omega),
             },
@@ -2209,6 +2227,7 @@ class RefinedHittingOptimizer:
             'torso_peak_at_edge': torso_peak_at_edge,
             'sequence_source': sequence_source,
             'sequence_tolerance_ms': float(_tol_ms),
+            'sequence_lead_ms': video_lead_ms,
             'sequence_signal_unstable': sequence_signal_unstable,
             'ik_branch_jumps': (detect_ik_branch_jumps(data, swing_start, end_frame=_chk_end)
                                 if _HAS_EVIDENCE else {}),
@@ -2968,7 +2987,9 @@ class RefinedHittingOptimizer:
                 'markers_used': {'hips': hip_names, 'shoulders': sh_names}}
 
     def comprehensive_diagnosis(self, kinematics: pd.DataFrame, filename: str, trc_data: pd.DataFrame = None, verbose: bool = False,
-                                model_path: Optional[str] = None) -> Dict:
+                                model_path: Optional[str] = None, hip_video=None) -> Dict:
+        # hip_video: this swing's hip_video.measure() result; 'missing' when other swings of
+        # the same upload have one and this one doesn't; None when no video was read.
         # Missing samples interpolated once, before any filter sees them.
         kinematics = fill_gaps(kinematics)
         trc_data = fill_gaps(trc_data)
@@ -2978,7 +2999,7 @@ class RefinedHittingOptimizer:
             kinematics, wrist_speed_mps=wrist_speed_mps,
             hand_speed_peak_time_s=trc_metrics.get('hand_contact_time_s', 0.0),
             marker_separation=self.calculate_marker_separation(trc_data),
-            marker_sequence=self.calculate_marker_sequence(trc_data))
+            marker_sequence=self.calculate_marker_sequence(trc_data), hip_video=hip_video)
         stride = self.calculate_stride_refined(kinematics, rotation, trc_data=trc_data)
         hand_speed = self.estimate_hand_speed(rotation, trc_metrics)
         lower_body = self.calculate_lower_body_kinematics(kinematics)
@@ -3349,6 +3370,7 @@ class RefinedHittingOptimizer:
             x_factor_stretch_deg=rotation.get('x_factor_stretch_deg', 0.0) if rotation else 0.0,
             torso_arm_sequence_gap_ms=rotation.get('torso_arm_sequence_gap_ms', 0.0) if rotation else 0.0,
             torso_arm_burst_gap_ms=rotation.get('torso_arm_burst_gap_ms') if rotation else None,
+            sequence_method='video' if (rotation or {}).get('sequence_source') == 'video' else '',
             pelvis_rotation_at_contact_deg=rotation.get('pelvis_rotation_at_contact_deg', 0.0) if rotation else 0.0,
             pelvis_rotation_excursion_deg=rotation.get('pelvis_rotation_excursion_deg', 0.0) if rotation else 0.0,
             contact_detection_method=rotation.get('contact_detection_method', 'none') if rotation else 'none',
@@ -4060,7 +4082,11 @@ class RefinedHittingOptimizer:
             timing_ms = rotation.get('sequence_timing_ms', 0.0)
             benchmarks = SKILL_LEVEL_BENCHMARKS.get(self.skill_level, {})
             t_lo, t_hi = benchmarks.get('sequence_timing_ms', (20, 60))
-            if indeterminate:
+            if rotation.get('sequence_source') == 'video':
+                # When the hips start, against the lab-measured range (mechanics_score.py).
+                sq_stars = (1 if timing_ms < -15 else 3 if timing_ms < 15 else
+                            4 if timing_ms < 25 or timing_ms > 130 else 5)
+            elif indeterminate:
                 # Cannot determine which segment peaks first at 60Hz — honest 3/5.
                 # Don't penalize what the capture resolution can't measure.
                 sq_stars = 3

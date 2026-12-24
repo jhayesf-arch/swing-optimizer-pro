@@ -27,6 +27,13 @@ Run:
 --combine sends all of a player's sessions as one upload, so History gets one
 entry averaged over every swing (the body model of the first session is used).
 
+When the folders are full OpenCap downloads (with Videos/), the hips are also read
+from the swing videos, on this computer: only the resulting numbers are uploaded,
+never the video. It needs a copy of the whole project (this file uses ../backend)
+and: pip install opencv-python-headless numpy scipy pandas. --no-videos skips it.
+Right-handed hitters only, and one phone must stand in front of the hitter, about
+20-30 degrees toward the catcher; other swings are uploaded without it.
+
 Or point it straight at session folders with --sessions. The player is the
 folder name without a trailing number, so Brett-1 and Brett-2 are both Brett:
     python3 upload_history.py --sessions ~/Desktop/Brett-1 ~/Desktop/Brett-2 \
@@ -145,6 +152,54 @@ def profile_from_json(name, path, current):
     return body
 
 
+def _read_hips(job):
+    """One swing's hip turn from its video. Runs in a worker process."""
+    stem, trc, cams, handedness = job
+    import contextlib
+    import io
+    import hip_video
+    from analyzer import RefinedHittingOptimizer
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            markers = RefinedHittingOptimizer(80, 1.8).load_trc_file(trc)
+        return stem, hip_video.measure(markers, cams, handedness), None
+    except hip_video.NotMeasured as e:
+        return stem, None, str(e)
+    except Exception as e:                      # one odd file must not stop an upload
+        return stem, None, f"could not be read ({type(e).__name__})"
+
+
+def hip_jobs(session_dir, files, names, handedness):
+    """Swings of one session that have a video, tracking files and markers."""
+    import hip_video
+    trials = hip_video.find_trials(session_dir)
+    trc = {os.path.splitext(os.path.basename(f))[0]: f for f in files["trc"]}
+    jobs = []
+    for mot in files["mot"]:
+        stem = os.path.splitext(os.path.basename(mot))[0]
+        if stem in trials and stem in trc:
+            sent = os.path.splitext(names.get(mot, os.path.basename(mot)))[0]
+            jobs.append((sent, trc[stem], trials[stem], handedness))
+    return jobs
+
+
+def setup_videos(sessions):
+    """True if there are videos to read and this computer can read them."""
+    if not any(os.path.isdir(os.path.join(root, d)) and d == "Videos"
+               for k in sessions for root, dirs, _ in os.walk(k) for d in dirs):
+        return False
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "backend"))
+    try:
+        import cv2          # noqa: F401
+        import hip_video    # noqa: F401
+    except ImportError as e:
+        raise SystemExit(
+            f"\nThese folders have swing videos, but this computer can't read them yet (missing: {e.name}).\n"
+            "Run:  pip install opencv-python-headless numpy scipy pandas\n"
+            "and use the script from a full copy of the project. Or add --no-videos to upload without them.")
+    return True
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("folders", nargs="+",
@@ -154,6 +209,7 @@ def main():
     ap.add_argument("--email", required=True)
     ap.add_argument("--api", default=os.environ.get("BIOSTRIKE_API", DEFAULT_API))
     ap.add_argument("--dry-run", action="store_true", help="list what would be uploaded, then stop")
+    ap.add_argument("--no-videos", action="store_true", help="don't read the hips from the swing videos")
     ap.add_argument("--combine", action="store_true",
                     help="send all of a player's sessions as one upload: one History entry averaged over every swing")
     a = ap.parse_args()
@@ -206,6 +262,9 @@ def main():
         for k, s in e["sessions"].items():
             print(f"   {label_of(k)}: {len(s['mot'])} swing(s), {len(s['trc'])} marker file(s)"
                   f"{', body model' if s['osim'] else ''}")
+    videos = not a.no_videos and setup_videos([k for _, e in plan for k in e["sessions"]])
+    print("\nHips will be read from the swing videos on this computer (the videos are not uploaded)."
+          if videos else "\nNo swing videos will be read.")
     if a.dry_run:
         return
 
@@ -225,6 +284,21 @@ def main():
         ath = (api.json("PUT", f"/api/athletes/{cur['id']}", body) if cur
                else api.json("POST", "/api/athletes", body))
         print(f"\n{name} (profile {'updated' if cur else 'created'})")
+        hips = {}
+        def read_hips(key, s, names):
+            jobs = hip_jobs(key, s, names, ath.get("handedness") or "right") if videos else []
+            if not jobs:
+                return
+            print(f"   {label_of(key)}: reading {len(jobs)} video(s)...", end=" ", flush=True)
+            from concurrent.futures import ProcessPoolExecutor
+            why = {}
+            with ProcessPoolExecutor(max(1, min(4, (os.cpu_count() or 2) - 1))) as pool:
+                for stem, got, reason in pool.map(_read_hips, jobs):
+                    if got:
+                        hips[stem] = got
+                    else:
+                        why[reason] = why.get(reason, 0) + 1
+            print(f"{len(jobs) - sum(why.values())} read" + "".join(f"; {n} not: {r}" for r, n in why.items()))
         if a.combine and len(sessions) > 1:
             # One batch over every session. Files get the session as a prefix so two
             # sessions' swing_1.mot don't collide, and each .trc still pairs with its .mot.
@@ -235,14 +309,20 @@ def main():
                     for f in s[kind]:
                         merged[kind].append(f)
                         merged["names"][f] = f"{tag}__{os.path.basename(f)}"
+            for key, s in sessions.items():
+                read_hips(key, s, merged["names"])
             sessions = {"All sessions: " + ", ".join(label_of(k) for k in sessions): merged}
         for key, s in sessions.items():
             names = s.get("names", {})
+            if not names:
+                hips.clear()
+                read_hips(key, s, names)
             fields = {"athlete_id": ath["id"], "skill_level": ath["skill_level"],
                       "handedness": ath.get("handedness"),
                       "height_m": ath.get("height_m"), "weight_kg": ath.get("weight_kg"),
                       "bat_mass_kg": ath.get("bat_mass_kg"), "bat_length_m": ath.get("bat_length_m"),
-                      "label": (key if names else label_of(key))[:80]}
+                      "label": (key if names else label_of(key))[:80],
+                      "hip_video": json.dumps(hips) if hips else None}
             files = ([("files", f, names.get(f, os.path.basename(f))) for f in s["mot"]]
                      + [("trc_files", f, names.get(f, os.path.basename(f))) for f in s["trc"]]
                      + ([("model_file", s["osim"][0])] if s["osim"] else []))

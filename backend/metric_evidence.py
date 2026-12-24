@@ -338,7 +338,8 @@ def _capture_flags(diagnosis: dict) -> dict:
         'pelvis_signal_unstable': bool(rot.get('pelvis_signal_unstable')),
         'torso_signal_unstable': bool(rot.get('torso_signal_unstable')),
         'torso_peak_at_edge': bool(rot.get('torso_peak_at_edge')),
-        'sequence_from_markers': rot.get('sequence_source') == 'trc_markers',
+        'sequence_from_markers': rot.get('sequence_source') in ('trc_markers', 'video', 'video_missing'),
+        'sequence_video_missing': rot.get('sequence_source') == 'video_missing',
         'sequence_signal_unstable': list(rot.get('sequence_signal_unstable') or []),
         'lead_arm_side': rot.get('lead_arm_side', 'l'),
         'sample_rate_hz': float(rot.get('sample_rate_hz') or 0.0),
@@ -380,6 +381,10 @@ def build_metric_evidence(diagnosis: dict) -> dict:
                 'both hips and shoulders in view through the turn helps.')
         for n in (*seq_metrics, 'torso_arm_sequence_gap_ms'):
             jump_caveats[n] = text
+    if f['sequence_video_missing']:
+        for n in seq_metrics:
+            jump_caveats[n] = ('The hip turn could not be read from this swing\'s video, so its timing is '
+                               'left out rather than mixed with the swings that were read from video.')
     for side in ('l', 'r'):
         side_jumps = {c: ts for c, ts in f['ik_branch_jumps'].items() if c.endswith('_' + side)}
         if not side_jumps:
