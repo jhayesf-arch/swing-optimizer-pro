@@ -369,16 +369,17 @@ def test_player_arm_gap_needs_swings_that_agree():
 
 
 def test_consistency_does_not_depend_on_how_near_zero_the_average_is():
-    from subject_profile import _consistency, star_span
+    from subject_profile import _consistency, star_step
     from analyzer import DIMENSION_THRESHOLDS
-    span = star_span('sequence_quality', 'high_school')
-    near, far = _consistency([-6, 0, 6, 1], span), _consistency([-66, -60, -54, -59], span)
-    assert near == far and near > 85, (near, far)
-    assert _consistency([5, 5, 5], span) == 100.0 and _consistency([5], span) is None
-    assert star_span('hand_speed', 'high_school') == 23 and star_span('com_balance', 'college') == 25.0
+    step = star_step('sequence_quality', 'high_school')
+    near, far = _consistency([-6, 0, 6, 1], step), _consistency([-66, -60, -54, -59], step)
+    assert near == far and 60 < near < 70, (near, far)
+    assert _consistency([5, 5, 5], step) == 100.0 and _consistency([5], step) is None
+    hand = star_step('hand_speed', 'high_school')
+    assert hand == 23 / 4 and _consistency([20 - hand, 20 + hand], hand) == 0.0    # a full star apart
     for k, by_level in DIMENSION_THRESHOLDS.items():
         for level in by_level:
-            assert star_span(k, level) > 0, (k, level)
+            assert star_step(k, level) > 0, (k, level)
 
 
 def test_a_trunk_flip_does_not_void_marker_timing():

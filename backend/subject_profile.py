@@ -89,26 +89,27 @@ def _round_smart(x: float) -> float:
     return round(x, 1)
 
 
-def star_span(key: str, level: str) -> Optional[float]:
-    """Size of a part's 1-star to 5-star scale at this level, in its own units."""
+def star_step(key: str, level: str) -> Optional[float]:
+    """Average size of one star on a part's rating scale at this level, in its own units."""
     if key == 'sequence_quality':
         window = SKILL_LEVEL_BENCHMARKS.get(level, {}).get('sequence_timing_ms')
-        return float(window[1]) if window else None
+        return float(window[1]) / 4.0 if window else None
     table = DIMENSION_THRESHOLDS.get(key, {}).get(level) or []
     marks = [float(v) for v, _ in table if abs(v) < 1e6]     # 1e9 means "no upper limit"
-    return max(marks) - min(marks) if len(marks) >= 2 else None
+    return (max(marks) - min(marks)) / (len(marks) - 1) if len(marks) >= 2 else None
 
 
-def _consistency(values: List[float], span: Optional[float]) -> Optional[float]:
-    """0-100 repeatability: how much of the part's 1-to-5-star scale the swings
-    typically spread over (standard deviation). 100 = identical every swing.
+def _consistency(values: List[float], step: Optional[float]) -> Optional[float]:
+    """0-100 repeatability. 100 = identical every swing; 0 = the swings typically
+    differ (standard deviation) by a full star or more. Measured against the whole
+    1-to-5-star scale instead, everyone landed near 90, which flattered them.
 
     It used to divide by the player's own average, which breaks when that is near
     zero: hip-torso gaps of 0 +/- 6 ms scored 0 for consistency and 78 +/- 17 ms
     scored 79. A fixed scale treats every player and every average alike."""
-    if len(values) < 2 or not span:
+    if len(values) < 2 or not step:
         return None
-    return round(100.0 * max(0.0, 1.0 - statistics.pstdev(values) / span), 1)
+    return round(100.0 * max(0.0, 1.0 - statistics.pstdev(values) / step), 1)
 
 
 # A player's torso-to-arm gap is shown when at least this share of their swings
@@ -289,7 +290,7 @@ def aggregate_swings(
             "max": max(kept),
             "n_used": len(kept),
             "n_excluded": len(outliers),
-            "consistency": _consistency(kept, star_span(key, level)),
+            "consistency": _consistency(kept, star_step(key, level)),
             "values": [_round_smart(v) for v in vals],
             # swing numbers (1-based) whose value was excluded from the average
             "excluded_swings": sorted(usable[idxs[i]]["index"] for i in outliers),

@@ -609,7 +609,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 : Math.abs(lag) < (seq.tie_ms || 0) ? `<b>Hips and torso together:</b> they peak within ${Math.round(seq.tie_ms)} ms, too close to say which leads. The goal is hips first.`
                 : lag > 0 ? `<b>Proper sequence:</b> hips peak ${Math.round(lag)} ms before the torso.`
                 : `<b>Sequence flag:</b> the torso peaks ${Math.abs(Math.round(lag))} ms before the hips.`;
-            seqHtml = `<svg class="pr-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Kinematic sequence">${axis}${contact}${lines}</svg><div class="pr-legend">${legend}</div><p class="pr-note">${verdict} Arm and hand timing is indicative only.</p>`;
+            const armLink = armLinkHtml(m, rep);
+            seqHtml = `<svg class="pr-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Kinematic sequence">${axis}${contact}${lines}</svg><div class="pr-legend">${legend}</div><p class="pr-note">${verdict} Arm and hand timing on the chart is indicative only.</p>${armLink ? `<p class="pr-note">${armLink}</p>` : ''}`;
         }
 
         // ── Pelvis & lower half (same tiles, same gating as the screen) ───
@@ -621,7 +622,6 @@ document.addEventListener('DOMContentLoaded', () => {
             m.pelvis_rotation_at_contact_deg > 0 && ['Pelvis Open at Contact', m.pelvis_rotation_at_contact_deg.toFixed(0), '°'],
             m.pelvis_rotation_excursion_deg > 0 && ['Pelvis Rotation Swept', m.pelvis_rotation_excursion_deg.toFixed(0), '°'],
             m.x_factor_stretch_deg > 0 && ['X-Factor Stretch', m.x_factor_stretch_deg.toFixed(1), '°'],
-            m.torso_arm_sequence_gap_ms && [armGapLabel(m.torso_arm_sequence_gap_ms), Math.abs(m.torso_arm_sequence_gap_ms).toFixed(0), 'ms'],
             m.pelvis_decel_rate_deg_s2 > 0 && ['Pelvis Decel Rate', (m.pelvis_decel_rate_deg_s2 / 1000).toFixed(1), 'k°/s²'],
             m.peak_lead_hip_ir_torque_Nm > 0 && ['Lead Hip IR Torque', m.peak_lead_hip_ir_torque_Nm.toFixed(1), 'N·m'],
             m.peak_grf_vert_BW > 0 && ['Peak Vertical GRF', (m.peak_grf_vert_BW * 100).toFixed(0), '% BW'],
@@ -1309,6 +1309,8 @@ document.addEventListener('DOMContentLoaded', () => {
         // Prefer the backend's computed sequence; otherwise derive it client-side
         // from the per-frame skeleton joints already in the response.
         renderKinematicSequence(diagnosis.kinematic_sequence || computeSequenceFromSkeleton(diagnosis.skeleton_frames));
+        const armLinkEl = document.getElementById('kinematic-arm');
+        if (armLinkEl) armLinkEl.innerHTML = armLinkHtml(diagnosis.metrics, diagnosis.phase_report);
 
         // ---- 4-PHASE CARDS ----
         if (diagnosis.phase_report) {
@@ -1400,7 +1402,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 ${m.pelvis_rotation_at_contact_deg > 0 ? createMetric('Pelvis Open at Contact', m.pelvis_rotation_at_contact_deg.toFixed(0), '°', false, 'pelvis_rotation_at_contact_deg') : ''}
                 ${m.pelvis_rotation_excursion_deg > 0 ? createMetric('Pelvis Rotation Swept', m.pelvis_rotation_excursion_deg.toFixed(0), '°', false, 'pelvis_rotation_excursion_deg') : ''}
                 ${m.x_factor_stretch_deg > 0 ? createMetric('X-Factor Stretch', m.x_factor_stretch_deg.toFixed(1), '°', false, 'x_factor_stretch_deg') : ''}
-                ${m.torso_arm_sequence_gap_ms ? createMetric(armGapLabel(m.torso_arm_sequence_gap_ms), Math.abs(m.torso_arm_sequence_gap_ms).toFixed(0), 'ms', false, 'torso_arm_sequence_gap_ms') : ''}
                 ${m.pelvis_decel_rate_deg_s2 > 0 ? createMetric('Pelvis Decel Rate', (m.pelvis_decel_rate_deg_s2 / 1000).toFixed(1), 'k°/s²', false, 'pelvis_decel_rate_deg_s2') : ''}
                 ${m.peak_lead_hip_ir_torque_Nm > 0 ? createMetric('Lead Hip IR Torque', m.peak_lead_hip_ir_torque_Nm.toFixed(1), 'N·m', false, 'peak_lead_hip_ir_torque_Nm') : ''}
                 ${m.peak_grf_vert_BW > 0 ? createMetric('Peak Vertical GRF', (m.peak_grf_vert_BW * 100).toFixed(0), '% BW', false, 'peak_grf_vert_BW') : ''}
@@ -2056,7 +2057,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (typeof dim.consistency === 'number' && Array.isArray(dim.range)) {
             const c = dim.consistency;
             const cls = c >= 75 ? 'spread-good' : c >= 50 ? 'spread-ok' : 'spread-poor';
-            spread = `<div class="dim-spread" title="Consistency across ${dim.n_swings || '—'} swings (100 = identical every swing)">
+            spread = `<div class="dim-spread" title="Consistency across ${dim.n_swings || '—'} swings (100 = identical every swing, 0 = typically a full star apart)">
                           <span class="${cls}">${Math.round(c)}<span class="spread-unit">/100 consistent</span></span>
                           <span class="dim-range">${dim.range[0]}–${dim.range[1]} ${dim.unit}</span>
                       </div>`;
@@ -3059,8 +3060,17 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // ── Mechanics score v2 (backend/mechanics_score.py) ─────────────────
     // Average several swings part by part: a part counts where it was scored.
-    // The lead arm can peak on either side of the torso: say which, not a minus sign.
-    function armGapLabel(ms) { return ms < 0 ? 'Arm Peaks Before Torso' : 'Torso→Arm Gap'; }
+    // Torso → lead arm, the second link of the kinematic sequence. Its own number:
+    // not part of the hips → torso timing and not scored. '' when not measured.
+    function armLinkHtml(m, rep) {
+        const ms = m && m.torso_arm_sequence_gap_ms;
+        if (!ms) return '';
+        const when = Math.abs(ms) < 15 ? 'the lead arm and torso peak together'
+            : `the lead arm peaks ${Math.abs(Math.round(ms))} ms ${ms < 0 ? 'before' : 'after'} the torso`;
+        const g = rep && rep.torso_arm_gap;
+        const basis = g && g.shown ? ` Middle value of ${g.n} swings; ${g.agree_pct}% are within 25 ms of it.` : '';
+        return `<b>Sequence, link 2: torso → arm.</b> Here ${when}.${basis} Separate from the hips → torso timing and not scored.`;
+    }
 
     function averageMechanics(list) {
         const ms = (list || []).filter(Boolean);
