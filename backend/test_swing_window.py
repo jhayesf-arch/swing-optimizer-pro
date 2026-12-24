@@ -341,9 +341,44 @@ def test_no_made_up_arm_gap():
     mot, r = _marker_case(0.045, arm_lag_s=0.080)
     pk = r['segment_peak_frames']
     assert abs((pk['Lead Arm'] - pk['Torso']) / 60.0 - 0.035) < 0.008     # the chart's arm curve is real
+    assert abs(r['torso_arm_burst_gap_ms'] - 35) < 8
     assert r['torso_arm_sequence_gap_ms'] == 0.0
     r = _opt().calculate_rotational_torques_refined(mot, hand_speed_peak_time_s=1.25)   # no arm data at all
-    assert r['torso_arm_sequence_gap_ms'] == 0.0
+    assert r['torso_arm_sequence_gap_ms'] == 0.0 and r['torso_arm_burst_gap_ms'] is None
+
+
+def test_the_arm_burst_in_the_follow_through_is_not_the_swing():
+    fs = 60.0
+    t = np.arange(int(2.5 * fs)) / fs
+    mot = _mot(85 * _ramp(t, 1.0, 0.30), 0 * t, fs=fs)
+    arm = 100 * _ramp(t, 0.97, 0.25) + 130 * _ramp(t, 1.28, 0.20)    # second burst faster, ~290 ms later
+    trc = _segment_markers(t, 85 * _ramp(t, 1.0, 0.30), 100 * _ramp(t, 1.02, 0.30), arm)
+    o = _opt()
+    r = o.calculate_rotational_torques_refined(mot, hand_speed_peak_time_s=1.20,
+                                               marker_sequence=o.calculate_marker_sequence(trc))
+    assert -95 < r['torso_arm_burst_gap_ms'] < -55, r['torso_arm_burst_gap_ms']      # 1.095 s vs 1.17 s
+
+
+def test_player_arm_gap_needs_swings_that_agree():
+    from subject_profile import torso_arm_gap
+    sw = lambda *v: [{'metrics': {'torso_arm_burst_gap_ms': x}} for x in v]
+    g = torso_arm_gap(sw(-40, -35, -42, -38, 150, None))
+    assert g == {'shown': True, 'n': 5, 'median_ms': -38, 'agree_pct': 80}, g
+    assert not torso_arm_gap(sw(-40, -35, 150, 140, -38))['shown']
+    assert not torso_arm_gap(sw(-40, -35, -38))['shown'] and not torso_arm_gap([{}])['shown']
+
+
+def test_consistency_does_not_depend_on_how_near_zero_the_average_is():
+    from subject_profile import _consistency, star_span
+    from analyzer import DIMENSION_THRESHOLDS
+    span = star_span('sequence_quality', 'high_school')
+    near, far = _consistency([-6, 0, 6, 1], span), _consistency([-66, -60, -54, -59], span)
+    assert near == far and near > 85, (near, far)
+    assert _consistency([5, 5, 5], span) == 100.0 and _consistency([5], span) is None
+    assert star_span('hand_speed', 'high_school') == 23 and star_span('com_balance', 'college') == 25.0
+    for k, by_level in DIMENSION_THRESHOLDS.items():
+        for level in by_level:
+            assert star_span(k, level) > 0, (k, level)
 
 
 def test_a_trunk_flip_does_not_void_marker_timing():

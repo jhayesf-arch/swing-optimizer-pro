@@ -621,7 +621,7 @@ document.addEventListener('DOMContentLoaded', () => {
             m.pelvis_rotation_at_contact_deg > 0 && ['Pelvis Open at Contact', m.pelvis_rotation_at_contact_deg.toFixed(0), '°'],
             m.pelvis_rotation_excursion_deg > 0 && ['Pelvis Rotation Swept', m.pelvis_rotation_excursion_deg.toFixed(0), '°'],
             m.x_factor_stretch_deg > 0 && ['X-Factor Stretch', m.x_factor_stretch_deg.toFixed(1), '°'],
-            m.torso_arm_sequence_gap_ms && ['Torso→Arm Gap', m.torso_arm_sequence_gap_ms.toFixed(0), 'ms'],
+            m.torso_arm_sequence_gap_ms && [armGapLabel(m.torso_arm_sequence_gap_ms), Math.abs(m.torso_arm_sequence_gap_ms).toFixed(0), 'ms'],
             m.pelvis_decel_rate_deg_s2 > 0 && ['Pelvis Decel Rate', (m.pelvis_decel_rate_deg_s2 / 1000).toFixed(1), 'k°/s²'],
             m.peak_lead_hip_ir_torque_Nm > 0 && ['Lead Hip IR Torque', m.peak_lead_hip_ir_torque_Nm.toFixed(1), 'N·m'],
             m.peak_grf_vert_BW > 0 && ['Peak Vertical GRF', (m.peak_grf_vert_BW * 100).toFixed(0), '% BW'],
@@ -1400,7 +1400,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 ${m.pelvis_rotation_at_contact_deg > 0 ? createMetric('Pelvis Open at Contact', m.pelvis_rotation_at_contact_deg.toFixed(0), '°', false, 'pelvis_rotation_at_contact_deg') : ''}
                 ${m.pelvis_rotation_excursion_deg > 0 ? createMetric('Pelvis Rotation Swept', m.pelvis_rotation_excursion_deg.toFixed(0), '°', false, 'pelvis_rotation_excursion_deg') : ''}
                 ${m.x_factor_stretch_deg > 0 ? createMetric('X-Factor Stretch', m.x_factor_stretch_deg.toFixed(1), '°', false, 'x_factor_stretch_deg') : ''}
-                ${m.torso_arm_sequence_gap_ms !== 0 ? createMetric('Torso→Arm Gap', m.torso_arm_sequence_gap_ms.toFixed(0), 'ms', false, 'torso_arm_sequence_gap_ms') : ''}
+                ${m.torso_arm_sequence_gap_ms ? createMetric(armGapLabel(m.torso_arm_sequence_gap_ms), Math.abs(m.torso_arm_sequence_gap_ms).toFixed(0), 'ms', false, 'torso_arm_sequence_gap_ms') : ''}
                 ${m.pelvis_decel_rate_deg_s2 > 0 ? createMetric('Pelvis Decel Rate', (m.pelvis_decel_rate_deg_s2 / 1000).toFixed(1), 'k°/s²', false, 'pelvis_decel_rate_deg_s2') : ''}
                 ${m.peak_lead_hip_ir_torque_Nm > 0 ? createMetric('Lead Hip IR Torque', m.peak_lead_hip_ir_torque_Nm.toFixed(1), 'N·m', false, 'peak_lead_hip_ir_torque_Nm') : ''}
                 ${m.peak_grf_vert_BW > 0 ? createMetric('Peak Vertical GRF', (m.peak_grf_vert_BW * 100).toFixed(0), '% BW', false, 'peak_grf_vert_BW') : ''}
@@ -3059,6 +3059,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // ── Mechanics score v2 (backend/mechanics_score.py) ─────────────────
     // Average several swings part by part: a part counts where it was scored.
+    // The lead arm can peak on either side of the torso: say which, not a minus sign.
+    function armGapLabel(ms) { return ms < 0 ? 'Arm Peaks Before Torso' : 'Torso→Arm Gap'; }
+
     function averageMechanics(list) {
         const ms = (list || []).filter(Boolean);
         if (!ms.length) return null;

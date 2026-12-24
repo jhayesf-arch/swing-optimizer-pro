@@ -801,6 +801,9 @@ class RefinedSwingMetrics:
     # Second link of the kinetic chain. sequence_timing_ms covers pelvis→torso;
     # this covers torso→lead arm. Kwon et al. (2013).
     torso_arm_sequence_gap_ms: float = 0.0
+    # One swing's marker-timed torso-to-lead-arm gap. Too scattered to show for a
+    # single swing; subject_profile turns it into the player's median.
+    torso_arm_burst_gap_ms: Optional[float] = None
     # Pelvis rotation opened from swing start to contact. Single-frame read, so it
     # carries no derivative noise — the most robust metric in this group on
     # markerless data. Welch et al. (1995); Fortenbaugh et al. (2011): 40–75° in pros.
@@ -1755,7 +1758,8 @@ class RefinedHittingOptimizer:
         # OpenCap's shoulder model has no arm_flex coordinate. The fallback of
         # "torso + 1 frame" was then reported as a measured 16.7 ms gap on every
         # swing. The chart now draws the lead arm from its markers. No gap is reported
-        # from them: on one hitter's eleven swings it ran from -53 to +151 ms.
+        # for a single swing (one hitter's eleven swings ran from -53 to +151 ms);
+        # subject_profile reports the median when a player's swings agree.
         _marker_arm = (marker_sequence or {}).get(f'arm_omega_{lead_arm_side}')
         seq_arm = None
         if sequence_source == 'trc_markers' and _marker_arm is not None:
@@ -1766,8 +1770,18 @@ class RefinedHittingOptimizer:
             _arm_abs = seq_arm
             arm_lo = max(swing_start, peak_hip_frame - _search_half)
             arm_hi = min(len(_arm_abs), peak_hip_frame + _search_half + 1)
-            peak_arm_frac = (_subframe_peak(_arm_abs[arm_lo:arm_hi], 0) + arm_lo
-                             if arm_hi > arm_lo else peak_shoulder_frac + 1.0)
+            if sequence_source == 'trc_markers' and hand_frame is not None:
+                # The lead arm bursts twice: just before the hands are fastest and
+                # again ~200 ms later in the follow-through (67 of 85 Cuesta swings).
+                # Only the first belongs to the swing.
+                arm_lo = max(swing_start, seq_hip_frame - int(0.05 * fs))
+                arm_hi = min(len(_arm_abs), hand_frame + int(0.05 * fs) + 1)
+            if sequence_source == 'trc_markers' and arm_hi - arm_lo >= 3:
+                _ab = _window_peak(_arm_abs, arm_lo, arm_hi)
+                peak_arm_frac = _subframe_peak(_arm_abs[:_ab + 2], _ab)
+            else:
+                peak_arm_frac = (_subframe_peak(_arm_abs[arm_lo:arm_hi], 0) + arm_lo
+                                 if arm_hi > arm_lo else peak_shoulder_frac + 1.0)
         else:
             peak_arm_frac = peak_shoulder_frac + 1.0
 
@@ -2112,8 +2126,13 @@ class RefinedHittingOptimizer:
         pelvis_signal_unstable = bool(_surges(pelvis_om3d, _win_lo, _win_hi))
         torso_signal_unstable = bool(_surges(torso_om3d, _win_lo, _win_hi))
         # The sequence is judged on the signals it was read from.
+        torso_arm_burst_gap_ms = None
         sequence_signal_unstable = [name for name, sig in (('hips', seq_pelvis), ('torso', seq_torso))
                                     if _surges(sig, _win_lo, _win_hi)]
+        if (sequence_source == 'trc_markers' and seq_arm is not None and hand_frame is not None
+                and arm_hi - arm_lo >= 3 and not torso_peak_at_edge
+                and 'torso' not in sequence_signal_unstable):
+            torso_arm_burst_gap_ms = float((peak_arm_frac - peak_shoulder_frac) * dt * 1000.0)
         return {
             'peak_hip_torque_Nm': float(peak_hip_torque),
             'peak_shoulder_torque_Nm': float(peak_shoulder_torque),
@@ -2195,6 +2214,7 @@ class RefinedHittingOptimizer:
                                 if _HAS_EVIDENCE else {}),
             'lead_arm_side': lead_arm_side,
             'torso_arm_sequence_gap_ms': torso_arm_gap_ms,
+            'torso_arm_burst_gap_ms': torso_arm_burst_gap_ms,
             'pelvis_rotation_at_contact_deg': pelvis_rot_at_contact,
             'pelvis_rotation_excursion_deg': pelvis_rot_excursion,
             'contact_detection_method': contact_method,
@@ -3328,6 +3348,7 @@ class RefinedHittingOptimizer:
             # Pelvis / lower-half metrics
             x_factor_stretch_deg=rotation.get('x_factor_stretch_deg', 0.0) if rotation else 0.0,
             torso_arm_sequence_gap_ms=rotation.get('torso_arm_sequence_gap_ms', 0.0) if rotation else 0.0,
+            torso_arm_burst_gap_ms=rotation.get('torso_arm_burst_gap_ms') if rotation else None,
             pelvis_rotation_at_contact_deg=rotation.get('pelvis_rotation_at_contact_deg', 0.0) if rotation else 0.0,
             pelvis_rotation_excursion_deg=rotation.get('pelvis_rotation_excursion_deg', 0.0) if rotation else 0.0,
             contact_detection_method=rotation.get('contact_detection_method', 'none') if rotation else 'none',

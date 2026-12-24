@@ -37,6 +37,8 @@ import sys
 from typing import Dict, List, Optional, Set
 
 from analyzer import (
+    DIMENSION_THRESHOLDS,
+    SKILL_LEVEL_BENCHMARKS,
     DRILL_LIBRARY,
     RefinedHittingOptimizer,
     DIMENSION_LABELS,
@@ -87,16 +89,43 @@ def _round_smart(x: float) -> float:
     return round(x, 1)
 
 
-def _consistency(values: List[float]) -> Optional[float]:
-    """0-100 repeatability score from the coefficient of variation.
-    100 = identical every swing; lower = more scattered. None when undefined."""
-    if len(values) < 2:
+def star_span(key: str, level: str) -> Optional[float]:
+    """Size of a part's 1-star to 5-star scale at this level, in its own units."""
+    if key == 'sequence_quality':
+        window = SKILL_LEVEL_BENCHMARKS.get(level, {}).get('sequence_timing_ms')
+        return float(window[1]) if window else None
+    table = DIMENSION_THRESHOLDS.get(key, {}).get(level) or []
+    marks = [float(v) for v, _ in table if abs(v) < 1e6]     # 1e9 means "no upper limit"
+    return max(marks) - min(marks) if len(marks) >= 2 else None
+
+
+def _consistency(values: List[float], span: Optional[float]) -> Optional[float]:
+    """0-100 repeatability: how much of the part's 1-to-5-star scale the swings
+    typically spread over (standard deviation). 100 = identical every swing.
+
+    It used to divide by the player's own average, which breaks when that is near
+    zero: hip-torso gaps of 0 +/- 6 ms scored 0 for consistency and 78 +/- 17 ms
+    scored 79. A fixed scale treats every player and every average alike."""
+    if len(values) < 2 or not span:
         return None
-    mean = statistics.fmean(values)
-    if mean == 0:
-        return None
-    cv = statistics.pstdev(values) / abs(mean)
-    return round(max(0.0, 100.0 * (1.0 - min(cv, 1.0))), 1)
+    return round(100.0 * max(0.0, 1.0 - statistics.pstdev(values) / span), 1)
+
+
+# A player's torso-to-arm gap is shown when at least this share of their swings
+# falls within ARM_GAP_AGREE_MS of the median, over at least ARM_GAP_MIN_SWINGS.
+ARM_GAP_AGREE_MS, ARM_GAP_AGREE_SHARE, ARM_GAP_MIN_SWINGS = 25.0, 0.8, 5
+
+
+def torso_arm_gap(swings: List[Dict]) -> Dict:
+    """The player's median torso-to-lead-arm gap (ms), or why there isn't one."""
+    vals = [v for v in ((s.get("metrics") or {}).get("torso_arm_burst_gap_ms") for s in swings)
+            if isinstance(v, (int, float)) and not isinstance(v, bool)]
+    if len(vals) < ARM_GAP_MIN_SWINGS:
+        return {"shown": False, "n": len(vals)}
+    med = statistics.median(vals)
+    share = sum(abs(v - med) <= ARM_GAP_AGREE_MS for v in vals) / len(vals)
+    return {"shown": share >= ARM_GAP_AGREE_SHARE, "n": len(vals),
+            "median_ms": round(med, 1), "agree_pct": round(100 * share)}
 
 
 # ---------------------------------------------------------------------------
@@ -260,7 +289,7 @@ def aggregate_swings(
             "max": max(kept),
             "n_used": len(kept),
             "n_excluded": len(outliers),
-            "consistency": _consistency(kept),
+            "consistency": _consistency(kept, star_span(key, level)),
             "values": [_round_smart(v) for v in vals],
             # swing numbers (1-based) whose value was excluded from the average
             "excluded_swings": sorted(usable[idxs[i]]["index"] for i in outliers),
@@ -368,6 +397,11 @@ def aggregate_swings(
                  and not isinstance(s["metrics"][mkey], bool)]
         if mvals:
             avg_metrics[mkey] = _round_smart(statistics.fmean(mvals))
+    # The arm gap is a median that has to earn its place, never a mean.
+    arm = torso_arm_gap(usable)
+    avg_metrics.pop("torso_arm_burst_gap_ms", None)
+    if arm["shown"]:
+        avg_metrics["torso_arm_sequence_gap_ms"] = arm["median_ms"] or 0.1   # 0 hides the tile
 
     average_report = {
         "swing_score": round(statistics.fmean(scores), 1) if scores else None,
@@ -384,6 +418,7 @@ def aggregate_swings(
         "n_swings_captured": len(swings),
         "excluded_captures": excluded_captures if gating_applied else [],
         "overall_consistency": overall_consistency,
+        "torso_arm_gap": arm,
         "swing_score_range": [round(min(scores), 1), round(max(scores), 1)] if scores else None,
         "handedness": _handedness_summary(swings),
     }

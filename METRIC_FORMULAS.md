@@ -127,7 +127,9 @@ which is what the literature reports and what sequences peak in the correct orde
   of the kinetic chain.
 
 ### `torso_arm_sequence_gap_ms`
-- **Reported only without markers.** Marker timing of the arm scattered by 200 ms on one hitter.
+- **From markers:** shoulder-to-elbow turning speed, counting only the burst between the hip peak
+  (−50 ms) and the fastest hands (+50 ms). Reported on averaged reports only, as the median, when at
+  least 5 swings were timed and 80% are within 25 ms of it. Not scored.
 - **Formula:** same sub-frame method, `(peak_arm_frac − peak_thorax_frac) · dt · 1000`.
 - **Meaning:** How long after your torso peaks your lead arm peaks — the second
   link of the chain.

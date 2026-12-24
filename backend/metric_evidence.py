@@ -69,7 +69,10 @@ METRIC_EVIDENCE = {
     'sequence_timing_ms': (
         A, 'Nakata et al. 2014; Taguchi et al. 2023; Escamilla et al. 2009',
         'Pelvis-to-torso peak lag, from hip and shoulder markers. Skilled adult batters ~19-52 ms.'),
-    'torso_arm_sequence_gap_ms': (A, 'Kwon et al. 2013', 'Second link of the chain.'),
+    'torso_arm_sequence_gap_ms': (
+        C, 'Ours; the torso-to-arm order is from Kwon et al. 2013 (golf)',
+        'Median over the swings, shown when at least 80% are within 25 ms of it. Times the lead '
+        'arm\'s burst before contact, not its follow-through.'),
     'proper_sequence': (A, 'Putnam 1993; Kwon et al. 2013', 'Proximal-to-distal ordering.'),
     'torso_to_pelvis_rot_ratio': (A, 'Escamilla et al. 2009; Welch et al. 1995; Nakata et al. 2014', 'Batters ~1.1-1.6 (857/678, 937/714, 984/608).'),
 
@@ -495,6 +498,10 @@ def build_metric_evidence(diagnosis: dict) -> dict:
         if name in jump_caveats:
             reliable = False
             caveat = jump_caveats[name]
+        if name == 'torso_arm_sequence_gap_ms' and f['sequence_from_markers']:
+            # Shown only as a median over many swings that agree, so one swing's
+            # joint-angle faults don't decide it.
+            reliable, caveat = True, ''
 
         # Every kinetic output lacks measured ground reaction force.
         if name.endswith(('_Nm', '_W', '_N')) or name.endswith('_ke_J'):
