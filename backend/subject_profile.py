@@ -136,6 +136,25 @@ def variation(key: str, mean: float, sd: float, n: int, step: Optional[float]) -
             "label": ("Steady", "Some variation", "Varies a lot")[level], "level": level}
 
 
+def overall_variation(stats: Dict[str, Dict]) -> Optional[Dict]:
+    """One number for the whole swing: the average percentage spread of the parts in
+    RATIO_PARTS, weighted as in the Swing Score. It is the original consistency idea,
+    limited to parts where a percentage is meaningful and shown as the spread itself."""
+    num = den = 0.0
+    for key in RATIO_PARTS:
+        s = stats.get(key)
+        if s and s["n_used"] >= 2 and s["mean"]:
+            w = DIMENSION_WEIGHTS.get(key, 0.0)
+            num += w * 100.0 * s["std"] / abs(s["mean"])
+            den += w
+    if not den:
+        return None
+    cv = num / den
+    level = 0 if cv < 10 else 1 if cv < 20 else 2
+    return {"cv_pct": round(cv, 1), "level": level,
+            "label": ("Steady", "Some variation", "Varies a lot")[level]}
+
+
 # A player's torso-to-arm gap is shown when at least this share of their swings
 # falls within ARM_GAP_AGREE_MS of the median, over at least ARM_GAP_MIN_SWINGS.
 ARM_GAP_AGREE_MS, ARM_GAP_AGREE_SHARE, ARM_GAP_MIN_SWINGS = 25.0, 0.8, 5
@@ -444,8 +463,7 @@ def aggregate_swings(
         "n_swings_captured": len(swings),
         "excluded_captures": excluded_captures if gating_applied else [],
         "overall_consistency": overall_consistency,
-        # The headline is hand speed: the part measured most directly.
-        "variation": (avg_dims.get("hand_speed") or {}).get("variation"),
+        "variation": overall_variation(stats),
         "torso_arm_gap": arm,
         "swing_score_range": [round(min(scores), 1), round(max(scores), 1)] if scores else None,
         "handedness": _handedness_summary(swings),

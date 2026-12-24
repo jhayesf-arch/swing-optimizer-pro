@@ -393,6 +393,15 @@ def test_variation_uses_percent_for_speeds_and_units_for_angles():
     assert variation('hand_speed', 20, 0, 1, 5.75) is None
 
 
+def test_overall_variation_is_the_weighted_percent_spread():
+    from subject_profile import overall_variation
+    s = lambda m, d, n=10: {'mean': m, 'std': d, 'n_used': n}
+    v = overall_variation({'hand_speed': s(20, 2), 'torso_speed': s(900, 45),
+                           'sequence_quality': s(0.4, 6.4)})          # timing is left out
+    assert v == {'cv_pct': 7.8, 'level': 0, 'label': 'Steady'}, v     # (.15*10 + .12*5) / .27
+    assert overall_variation({'sequence_quality': s(0, 5)}) is None
+
+
 def test_a_trunk_flip_does_not_void_marker_timing():
     from metric_evidence import build_metric_evidence
     ctx = {'ik_branch_jumps': {'lumbar_rotation': [1.1]}, 'torso_signal_unstable': True}

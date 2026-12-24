@@ -525,7 +525,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const pctBasis = rep.percentile_basis === 'blended' ? 'Overall percentile (library + research)' : 'Overall percentile (vs research)';
         const handed = val('athlete-handedness');
         const avgLine = rep.is_average
-            ? `<p class="pr-note">Averaged across <b>${esc(rep.n_swings)} swings</b>${rep.swing_score_range ? ` (scores ${esc(rep.swing_score_range[0])}–${esc(rep.swing_score_range[1])})` : ''}${rep.variation ? ` · ${esc(variationText(rep.variation, 'hand speed'))}` : ''}; outlier trials excluded.</p>`
+            ? `<p class="pr-note">Averaged across <b>${esc(rep.n_swings)} swings</b>${rep.swing_score_range ? ` (scores ${esc(rep.swing_score_range[0])}–${esc(rep.swing_score_range[1])})` : ''}${rep.variation ? ` · ${esc(variationText(rep.variation))}` : ''}; outlier trials excluded.</p>`
             : '';
 
         // ── Swing Score breakdown ──────────────────────────────────────────
@@ -1091,7 +1091,7 @@ document.addEventListener('DOMContentLoaded', () => {
             views.push({
                 id: 'average',
                 label: `Average — ${data.n_swings} swings`,
-                hint: avg.variation ? variationText(avg.variation, 'hand speed') : '',
+                hint: avg.variation ? variationText(avg.variation) : '',
                 diagnosis: {
                     swing_score: avg.swing_score,
                     efficiency_score: Math.round(mean(swings.map(s => s.efficiency_score || 0))),
@@ -1272,7 +1272,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 const rng = rep.swing_score_range;
                 avgNote.innerHTML = `<span class="accent">◆</span> Averaged across <strong>${rep.n_swings} swings</strong>`
                     + (rng ? ` (scores ${rng[0]}–${rng[1]})` : '')
-                    + (rep.variation ? ` · ${variationText(rep.variation, 'hand speed')}` : '')
+                    + (rep.variation ? ` · ${variationText(rep.variation)}` : '')
                     + ` — outlier trials excluded. Use the <em>Viewing</em> menu to inspect any single swing.`;
                 avgNote.classList.remove('hidden');
             } else {
@@ -3059,10 +3059,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // ── Mechanics score v2 (backend/mechanics_score.py) ─────────────────
     // Average several swings part by part: a part counts where it was scored.
-    // Swing-to-swing spread in words first, then the number.
-    function variationText(v, what) {
-        return `${v.label}: ${what} varies ${v.cv_pct != null ? `${Math.round(v.cv_pct)}%` : `±${v.sd}`} swing to swing`;
-    }
+    // Overall swing-to-swing spread: the word first, then the number.
+    function variationText(v) { return `${v.label}: swings vary ${Math.round(v.cv_pct)}% overall`; }
 
     // Torso → lead arm, the second link of the kinematic sequence. Its own number:
     // not part of the hips → torso timing and not scored. '' when not measured.
