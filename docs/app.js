@@ -525,7 +525,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const pctBasis = rep.percentile_basis === 'blended' ? 'Overall percentile (library + research)' : 'Overall percentile (vs research)';
         const handed = val('athlete-handedness');
         const avgLine = rep.is_average
-            ? `<p class="pr-note">Averaged across <b>${esc(rep.n_swings)} swings</b>${rep.swing_score_range ? ` (scores ${esc(rep.swing_score_range[0])}–${esc(rep.swing_score_range[1])})` : ''}${rep.overall_consistency != null ? ` · ${esc(rep.overall_consistency)}/100 consistency` : ''}; outlier trials excluded.</p>`
+            ? `<p class="pr-note">Averaged across <b>${esc(rep.n_swings)} swings</b>${rep.swing_score_range ? ` (scores ${esc(rep.swing_score_range[0])}–${esc(rep.swing_score_range[1])})` : ''}${rep.variation ? ` · ${esc(variationText(rep.variation, 'hand speed'))}` : ''}; outlier trials excluded.</p>`
             : '';
 
         // ── Swing Score breakdown ──────────────────────────────────────────
@@ -1088,11 +1088,10 @@ document.addEventListener('DOMContentLoaded', () => {
         const views = [];
         const avg = data.average;
         if (avg) {
-            const consistency = avg.overall_consistency;
             views.push({
                 id: 'average',
                 label: `Average — ${data.n_swings} swings`,
-                hint: consistency != null ? `Consistency ${consistency}/100` : '',
+                hint: avg.variation ? variationText(avg.variation, 'hand speed') : '',
                 diagnosis: {
                     swing_score: avg.swing_score,
                     efficiency_score: Math.round(mean(swings.map(s => s.efficiency_score || 0))),
@@ -1270,11 +1269,10 @@ document.addEventListener('DOMContentLoaded', () => {
         const avgNote = document.getElementById('avg-basis-note');
         if (avgNote) {
             if (rep.is_average) {
-                const c = rep.overall_consistency;
                 const rng = rep.swing_score_range;
                 avgNote.innerHTML = `<span class="accent">◆</span> Averaged across <strong>${rep.n_swings} swings</strong>`
                     + (rng ? ` (scores ${rng[0]}–${rng[1]})` : '')
-                    + (c != null ? ` · <strong>${c}/100</strong> consistency` : '')
+                    + (rep.variation ? ` · ${variationText(rep.variation, 'hand speed')}` : '')
                     + ` — outlier trials excluded. Use the <em>Viewing</em> menu to inspect any single swing.`;
                 avgNote.classList.remove('hidden');
             } else {
@@ -2054,12 +2052,13 @@ document.addEventListener('DOMContentLoaded', () => {
         // Averaged view only: how repeatable this metric was across the swings.
         // A wide range with a good average is a consistency problem, not a range one.
         let spread = '';
-        if (typeof dim.consistency === 'number' && Array.isArray(dim.range)) {
-            const c = dim.consistency;
-            const cls = c >= 75 ? 'spread-good' : c >= 50 ? 'spread-ok' : 'spread-poor';
-            spread = `<div class="dim-spread" title="Consistency across ${dim.n_swings || '—'} swings (100 = identical every swing, 0 = typically a full star apart)">
-                          <span class="${cls}">${Math.round(c)}<span class="spread-unit">/100 consistent</span></span>
-                          <span class="dim-range">${dim.range[0]}–${dim.range[1]} ${dim.unit}</span>
+        if (dim.variation && Array.isArray(dim.range)) {
+            const v = dim.variation;
+            const cls = ['spread-good', 'spread-ok', 'spread-poor'][v.level] || 'spread-ok';
+            const unit = dim.unit ? ' ' + dim.unit : '';
+            spread = `<div class="dim-spread" title="Typical swing-to-swing spread over ${dim.n_swings || '—'} swings. ${v.cv_pct != null ? 'Steady is under 10%; a lot is 20% or more.' : 'Steady is under half a star on this part; a lot is a full star or more.'} Range ${dim.range[0]}–${dim.range[1]}${unit}.">
+                          <span class="${cls}">${v.label}</span>
+                          <span class="dim-range">±${v.sd}${unit}${v.cv_pct != null ? ` (${Math.round(v.cv_pct)}%)` : ''}</span>
                       </div>`;
         }
 
@@ -3060,6 +3059,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // ── Mechanics score v2 (backend/mechanics_score.py) ─────────────────
     // Average several swings part by part: a part counts where it was scored.
+    // Swing-to-swing spread in words first, then the number.
+    function variationText(v, what) {
+        return `${v.label}: ${what} varies ${v.cv_pct != null ? `${Math.round(v.cv_pct)}%` : `±${v.sd}`} swing to swing`;
+    }
+
     // Torso → lead arm, the second link of the kinematic sequence. Its own number:
     // not part of the hips → torso timing and not scored. '' when not measured.
     function armLinkHtml(m, rep) {

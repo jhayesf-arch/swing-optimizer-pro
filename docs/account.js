@@ -431,7 +431,7 @@
                         <td class="hide-sm">${esc(SKILLS[r.summary?.skill_level] || '')}</td>
                         <td class="num"><strong>${fmtNum(r.summary?.swing_score)}</strong></td>
                         <td class="hide-sm num">${fmtNum(r.summary?.mechanics)}</td>
-                        <td class="hide-sm num">${r.summary?.consistency != null ? fmtNum(r.summary.consistency, 1) : '—'}</td>
+                        <td class="hide-sm num">${r.summary?.variation ? `<span title="Hand speed varies ${fmtNum(r.summary.variation.cv_pct, 1)}% from swing to swing. Under 10% is steady.">${esc(r.summary.variation.label)} <span class="text-muted">±${fmtNum(r.summary.variation.cv_pct)}%</span></span>` : '—'}</td>
                         <td class="hide-sm num">${r.summary?.hand_speed_mph != null ? fmtNum(r.summary.hand_speed_mph, 1) + ' mph' : '—'}</td>
                         <td class="row-actions">
                             <a class="btn btn-ghost btn-sm" href="#/report/${r.id}">Open</a>

@@ -112,6 +112,30 @@ def _consistency(values: List[float], step: Optional[float]) -> Optional[float]:
     return round(100.0 * max(0.0, 1.0 - statistics.pstdev(values) / step), 1)
 
 
+# Parts with a true zero (speeds, distances, amounts turned): spread is given as a
+# percentage of the average (coefficient of variation), as sport science does; under
+# 10 % is commonly called low. Angles and timings can average near zero, where a
+# percentage means nothing, so they are given as +/- in their own units and judged
+# against one star on the part's rating scale (our own rule).
+RATIO_PARTS = {'hand_speed', 'torso_speed', 'pelvis_speed', 'stride_length',
+               'pelvis_rotation_range', 'upper_torso_rotation_range'}
+
+
+def variation(key: str, mean: float, sd: float, n: int, step: Optional[float]) -> Optional[Dict]:
+    """Swing-to-swing spread in standard terms, with a plain-English label."""
+    if n < 2:
+        return None
+    cv = 100.0 * sd / abs(mean) if key in RATIO_PARTS and mean else None
+    if cv is not None:
+        level = 0 if cv < 10 else 1 if cv < 20 else 2
+    elif step:
+        level = 0 if sd < 0.5 * step else 1 if sd < step else 2
+    else:
+        return None
+    return {"sd": _round_smart(sd), "cv_pct": None if cv is None else round(cv, 1),
+            "label": ("Steady", "Some variation", "Varies a lot")[level], "level": level}
+
+
 # A player's torso-to-arm gap is shown when at least this share of their swings
 # falls within ARM_GAP_AGREE_MS of the median, over at least ARM_GAP_MIN_SWINGS.
 ARM_GAP_AGREE_MS, ARM_GAP_AGREE_SHARE, ARM_GAP_MIN_SWINGS = 25.0, 0.8, 5
@@ -334,6 +358,7 @@ def aggregate_swings(
             "badge": rater._rating_to_badge(avg_stars),
             # spread across swings — the coaching signal a single swing can't show
             "consistency": st["consistency"],
+            "variation": variation(key, st["mean"], st["std"], st["n_used"], star_step(key, level)),
             "range": [_round_smart(st["min"]), _round_smart(st["max"])],
             "n_swings": st["n_used"],
         }
@@ -419,6 +444,8 @@ def aggregate_swings(
         "n_swings_captured": len(swings),
         "excluded_captures": excluded_captures if gating_applied else [],
         "overall_consistency": overall_consistency,
+        # The headline is hand speed: the part measured most directly.
+        "variation": (avg_dims.get("hand_speed") or {}).get("variation"),
         "torso_arm_gap": arm,
         "swing_score_range": [round(min(scores), 1), round(max(scores), 1)] if scores else None,
         "handedness": _handedness_summary(swings),

@@ -143,6 +143,7 @@ def _summary(kind: str, payload: dict) -> dict:
                 "skill_level": payload.get("skill_level"),
                 "mechanics": _average_mechanics(payload.get("swings") or []),
                 "consistency": avg.get("overall_consistency"),
+                "variation": avg.get("variation"),
                 "hand_speed_mph": (payload.get("average_metrics") or {}).get("estimated_hand_speed_mph")}
     pr = payload.get("phase_report") or {}
     return {"swing_score": pr.get("swing_score", payload.get("swing_score")), "n_swings": 1,

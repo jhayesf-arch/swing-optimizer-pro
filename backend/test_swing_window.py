@@ -382,6 +382,17 @@ def test_consistency_does_not_depend_on_how_near_zero_the_average_is():
             assert star_step(k, level) > 0, (k, level)
 
 
+def test_variation_uses_percent_for_speeds_and_units_for_angles():
+    from subject_profile import variation, star_step
+    v = variation('hand_speed', 21.4, 1.7, 22, 5.75)
+    assert v == {'sd': 1.7, 'cv_pct': 7.9, 'label': 'Steady', 'level': 0}, v
+    assert variation('pelvis_speed', 485.8, 119.6, 16, 160)['label'] == 'Varies a lot'
+    gap = star_step('sequence_quality', 'high_school')
+    v = variation('sequence_quality', 0.4, 6.4, 14, gap)          # averages ~0: no percentage
+    assert v['cv_pct'] is None and v['label'] == 'Some variation', v
+    assert variation('hand_speed', 20, 0, 1, 5.75) is None
+
+
 def test_a_trunk_flip_does_not_void_marker_timing():
     from metric_evidence import build_metric_evidence
     ctx = {'ik_branch_jumps': {'lumbar_rotation': [1.1]}, 'torso_signal_unstable': True}
