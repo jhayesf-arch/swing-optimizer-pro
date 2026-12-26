@@ -170,7 +170,12 @@
                             <p class="small upload-hint">Several swings from one athlete give an averaged profile and swing-to-swing consistency.</p>
                         </div>
                         <div class="upload-extras">
-                            <p class="upload-extras-head">Optional, for more of the report</p>
+                            <label class="chip-btn">
+                                <span class="chip-plus" aria-hidden="true">+</span> Whole OpenCap folder <span class="chip-ext">most accurate hips</span>
+                                <input type="file" id="folder-input" webkitdirectory multiple hidden>
+                            </label>
+                            <p class="small file-note" id="folder-label"></p>
+                            <p class="upload-extras-head">Or add files one at a time</p>
                             <label class="chip-btn">
                                 <span class="chip-plus" aria-hidden="true">+</span> Swing video <span class="chip-ext">.mp4 · .mov</span>
                                 <input type="file" id="video-input" accept=".mp4,.mov,.m4v,video/mp4,video/quicktime" multiple hidden>
@@ -380,9 +385,9 @@
                                                 <div id="pelvis-omega-value">—</div>
                                                 <div class="small text-muted">Peak pelvis speed, deg/s (3-D)</div>
                                             </div>
-                                            <p class="small text-muted omega-note">Validated against Driveline OpenBiomechanics: <strong>±7% error</strong> across 5 trials. Drives swing window detection, sequence timing, and rotation range calculations.</p>
+                                            <p class="small text-muted omega-note">Checked against lab motion capture on 55 swings: typically within <strong>47°/s</strong> when read from the swing video, but off by <strong>235°/s</strong> from phone markers alone.</p>
                                         </div>
-                                        <p class="card-lede">The engine driving the sequence. These read most reliably of any group here: the lower half moves slowest, so the markerless capture is cleanest.</p>
+                                        <p class="card-lede">The engine driving the sequence. Add the whole OpenCap folder for these: phone markers alone miss the start of the hip turn. Works for right-handed hitters so far.</p>
                                         <div class="metrics-grid" id="pelvis-metrics"></div>
                                     </div>
                                 </div>
@@ -920,7 +925,7 @@
         <div class="spinner-container">
             <div class="spinner" aria-hidden="true"></div>
             <h3>Analyzing the swing</h3>
-            <p class="text-muted">Building the kinematic sequence, joint loads and phase report.</p>
+            <p class="text-muted" id="loading-note">Building the kinematic sequence, joint loads and phase report.</p>
         </div>
     </div>
 
@@ -1010,7 +1015,8 @@
 
     <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
     <script src="video.js?v=2"></script>
-    <script src="app.js?v=50"></script>
+    <script src="hip/hip.js?v=1"></script>
+    <script src="app.js?v=51"></script>
     <script src="account.js?v=7"></script>
 </body>
 </html>

@@ -13,28 +13,16 @@ except ImportError:
     HAS_SCIPY = False
     print("⚠️  scipy not found - using basic smoothing (install scipy for better results)")
 
+from signals import (MAX_WRIST_SPEED_MPS, butter_lowpass_filter, despike_marker, fill_gaps,  # noqa: E402,F401
+                     hand_peak_time)
+
+
 def smooth_data(data, window=11):
     if len(data) < window:
         return data
     kernel = np.ones(window) / window
     padded = np.pad(data, (window//2, window//2), mode='edge')
     return np.convolve(padded, kernel, mode='valid')[:len(data)]
-
-def butter_lowpass_filter(data, cutoff, fs, order=4):
-    """Zero-lag 4th order Butterworth low-pass filter (Biomechanics standard)"""
-    nyq = 0.5 * fs
-    if cutoff >= nyq:
-        return data
-    normal_cutoff = cutoff / nyq
-    b, a = butter(order, normal_cutoff, btype='low', analog=False)
-    y = filtfilt(b, a, data)
-    return y
-
-# Fastest a wrist can actually move. Wrist speeds in batting peak around
-# 9-13 m/s (20-30 mph); the barrel, not the wrist, reaches 30+ m/s. A single
-# frame implying more than this is a tracking jump (typically the lead wrist
-# wrapping behind the body in the follow-through), not motion.
-MAX_WRIST_SPEED_MPS = 22.0
 
 # Time tolerances for the sequence and signal checks. They were frame counts, so
 # the same swing got a different verdict at a different frame rate (Ethan
@@ -50,73 +38,31 @@ CLIP_MIN_S = 3.0 / 120.0          # a joint-stop clip holds its value at least t
 LUMBAR_SNAP_DEG_S = 30.0 * 120.0  # lumbar change faster than this is an IK snap (30 deg/frame at 120 Hz)
 
 
-def despike_marker(xyz: np.ndarray, t: np.ndarray, max_speed: float = MAX_WRIST_SPEED_MPS,
-                   passes: int = 3) -> Tuple[np.ndarray, int]:
-    """Replace frames a marker reaches by an impossible one-frame jump with
-    values interpolated from the surrounding frames. Returns (xyz, frames fixed)."""
-    x = np.array(xyz, dtype=float, copy=True)
-    t = np.asarray(t, dtype=float)
-    fixed = 0
-    for _ in range(passes):
-        step = np.linalg.norm(np.diff(x, axis=0), axis=1) / np.maximum(np.diff(t), 1e-9)
-        bad = np.zeros(len(x), bool)
-        bad[1:] |= step > max_speed
-        if not bad.any():
-            break
-        good = ~bad
-        if good.sum() < 2:
-            break
-        for k in range(3):
-            x[bad, k] = np.interp(t[bad], t[good], x[good, k])
-        fixed += int(bad.sum())
-    return x, fixed
+def hip_video_shift(times, pelvis_rate, hip_video) -> np.ndarray:
+    """Angle (rad) to add to a pelvis rotation so it turns as the video says.
+
+    times: s; pelvis_rate: the uncorrected turning speed there (rad/s, signed).
+    Zero before the video measurement starts, constant after it ends."""
+    t = np.asarray(times, dtype=float)
+    inside = (t >= hip_video['t'][0]) & (t <= hip_video['t'][-1])
+    if inside.sum() < 4:
+        return np.zeros(len(t))
+    direction = 1.0 if np.sum(np.asarray(pelvis_rate)[inside]) >= 0 else -1.0
+    miss = np.where(inside, direction * np.radians(np.interp(t, hip_video['t'], hip_video['hip'])) - pelvis_rate, 0.0)
+    return np.concatenate([[0.0], np.cumsum(0.5 * (miss[1:] + miss[:-1]) * np.diff(t))])
 
 
-def fill_gaps(df: Optional[pd.DataFrame]) -> Optional[pd.DataFrame]:
-    """Missing samples (NaN) interpolated linearly from their neighbours, with the
-    first/last valid value held at the edges. Every filter downstream (Butterworth,
-    Savitzky-Golay) fails or smears NaN over the whole series otherwise: one NaN in
-    pelvis_rotation raised ValueError (an HTTP 500), one in a wrist made hand speed
-    NaN. Returns the frame unchanged when nothing is missing; attrs are kept."""
-    if df is None or len(df) == 0:
-        return df
-    num = df.select_dtypes(include=[np.number]).columns
-    if not df[num].isna().any().any():
-        return df
-    attrs = dict(df.attrs)
-    out = df.copy()
-    for c in num:
-        if out[c].isna().any() and out[c].notna().any():
-            out[c] = out[c].interpolate(method='linear', limit_direction='both')
-    out.attrs.update(attrs)
-    return out
-
-
-def hand_peak_time(trc_df) -> Optional[float]:
-    """Time (s) the two wrists move fastest together, or None without wrist
-    markers. Both hands hold the bat, so the swing is where the SLOWER wrist is
-    fastest: a tracking burst on one wrist cannot move it. Used both to crop the
-    recording to the swing (main._crop_to_swing) and to time hand speed.
-
-    The speeds are low-passed at 6 Hz for TIMING only. A swing keeps both hands
-    fast for ~0.1 s; follow-through tracking loss is a 30-50 ms burst that can
-    drag the slower wrist along with it. At 12 Hz such a burst out-ranked the
-    swing on Mateo 1010_4 (39 mph, 0.5 s after a 813 deg/s pelvis peak) and
-    Sean 1011; at 6 Hz the swing wins on both. Hand SPEED is still read from the
-    15 Hz signal (calculate_trc_metrics)."""
-    if trc_df is None:
-        return None
-    trc_df = fill_gaps(trc_df)
-    tcol = 'Time' if 'Time' in trc_df.columns else 'time' if 'time' in trc_df.columns else None
-    wrists = [w for w in ('LWrist', 'RWrist') if all(f'{w}_{x}' in trc_df.columns for x in 'XYZ')]
-    if not tcol or not wrists or len(trc_df) < 16 or not HAS_SCIPY:
-        return None
-    tt = trc_df[tcol].values.astype(float)
-    b, a = butter(4, min(6.0 / (0.5 / float(np.median(np.diff(tt)))), 0.99), btype='low')
-    speed = np.min([np.linalg.norm(np.gradient(
-        filtfilt(b, a, despike_marker(trc_df[[f'{w}_{x}' for x in 'XYZ']].values.astype(float), tt)[0], axis=0),
-        tt, axis=0), axis=1) for w in wrists], axis=0)
-    return float(tt[int(np.argmax(speed))])
+def correct_separation(separation, sequence, hip_video):
+    """Hip-shoulder separation from markers, with the hips' part taken from the video."""
+    if separation is None or sequence is None or not isinstance(hip_video, dict):
+        return separation
+    shift = np.degrees(hip_video_shift(sequence['time'], sequence['pelvis_omega'], hip_video))
+    sep = np.asarray(separation['separation_deg'], dtype=float)
+    # Which way the separation angle grows when the torso out-turns the hips.
+    twist = sequence['torso_omega'] - sequence['pelvis_omega']
+    sign = 1.0 if np.sum(np.gradient(sep) * twist) >= 0 else -1.0
+    sep = sep - sign * shift
+    return {**separation, 'separation_deg': sep, 'max_separation_deg': float(np.max(np.abs(sep)))}
 
 
 def savgol_smooth_and_diff(data, window=11, polyorder=3, deriv=0, dt=1.0):
@@ -1460,6 +1406,16 @@ class RefinedHittingOptimizer:
                 idx = np.arange(len(lumbar_raw_deg))
                 lumbar_raw_deg = np.interp(idx, idx[good], lumbar_raw_deg[good])
         lumbar_angle_unwrapped = np.unwrap(np.deg2rad(lumbar_raw_deg))
+
+        # Hips read from the swing video (hip_video.py): the model's pelvis follows
+        # OpenCap's hip markers, which miss the start of the turn. The pelvis angle is
+        # corrected here, once, so speed, turn, direction and energy all follow; the
+        # same angle is taken off the trunk twist, so the torso itself is unchanged.
+        if isinstance(hip_video, dict) and HAS_SCIPY:
+            _shift = hip_video_shift(data['time'].values, np.gradient(
+                butter_lowpass_filter(pelvis_angle_unwrapped, 15.0, fs), dt), hip_video)
+            pelvis_angle_unwrapped = pelvis_angle_unwrapped + _shift
+            lumbar_angle_unwrapped = lumbar_angle_unwrapped - _shift
 
         # shoulder_angle = absolute thorax orientation (pelvis + lumbar relative twist)
         shoulder_angle_unwrapped = pelvis_angle_unwrapped + lumbar_angle_unwrapped
@@ -2998,7 +2954,8 @@ class RefinedHittingOptimizer:
         rotation = self.calculate_rotational_torques_refined(
             kinematics, wrist_speed_mps=wrist_speed_mps,
             hand_speed_peak_time_s=trc_metrics.get('hand_contact_time_s', 0.0),
-            marker_separation=self.calculate_marker_separation(trc_data),
+            marker_separation=correct_separation(self.calculate_marker_separation(trc_data),
+                                                 self.calculate_marker_sequence(trc_data), hip_video),
             marker_sequence=self.calculate_marker_sequence(trc_data), hip_video=hip_video)
         stride = self.calculate_stride_refined(kinematics, rotation, trc_data=trc_data)
         hand_speed = self.estimate_hand_speed(rotation, trc_metrics)

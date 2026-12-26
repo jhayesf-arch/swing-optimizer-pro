@@ -120,10 +120,13 @@ which is what the literature reports and what sequences peak in the correct orde
   and shoulder line (`L_shoulder_study`–`r_shoulder_study`) from the `.trc`: angle, one 15 Hz
   filter, derivative. Without a `.trc`: `pelvis_omega` and `thorax_abs_omega` from joint angles.
 - **Precision:** about ±4–9 ms at 60–75 fps. Under 15 ms counts as "together".
-- **With swing videos** (`hip_video.py`, run by `tools/upload_history.py`): the hip turn is read from
+- **With swing videos** (`hip_video.py`, run on the coach's device by the website or `tools/upload_history.py`): the hip turn is read from
   the video instead, because the phone markers miss its start. Timed by when each turn reaches half
   its peak speed. Typical error 17–20 ms (55 right-handed lab swings, each hitter left out in turn);
   full marks at 25–130 ms, the range of most lab swings. Swings whose video can't be read are left out.
+  The same video reading corrects the pelvis angle itself, so every hip number follows it. Error
+  against the lab, phone markers → video: peak speed 235 → 47 °/s, turn 21 → 8°, separation gained
+  14 → 4°. In the browser it runs from `docs/hip/` (copies; `tools/sync_hip.sh`).
 - **Formula:** find the frame index of each peak with a sub-frame quadratic fit
   (~1 ms resolution instead of 17 ms), then:
   `Δt_ms = (peak_thorax_frac − peak_pelvis_frac) · dt · 1000`.

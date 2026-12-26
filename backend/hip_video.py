@@ -17,8 +17,8 @@ Limits, enforced below: right-handed hitters only (it failed on the one lefty), 
 the camera must stand in front of the hitter, 5-36 degrees toward the catcher. It
 gives WHEN the hips start, not how far or how fast they turn.
 
-Runs on the coach's computer (tools/upload_history.py); only numbers are uploaded.
-Needs opencv, numpy, scipy.
+Runs on the coach's own device, in tools/upload_history.py or in the web page
+(docs/hip/), and only numbers are uploaded. Needs opencv, numpy, scipy, pandas.
 """
 import glob
 import io
@@ -29,7 +29,7 @@ import re
 import numpy as np
 from scipy.signal import medfilt
 
-from analyzer import butter_lowpass_filter as _lp, fill_gaps, hand_peak_time
+from signals import butter_lowpass_filter as _lp, fill_gaps, hand_peak_time
 
 VIEW_DEG = (5.0, 36.0)          # camera, degrees toward the hitter's back (right) side
 MAX_POSE_ERR_PX = 6.0
@@ -53,9 +53,12 @@ class _SafeUnpickler(pickle.Unpickler):
         raise pickle.UnpicklingError(f'blocked {module}.{name}')
 
 
-def _load(path):
-    with open(path, 'rb') as fh:
-        return _SafeUnpickler(io.BytesIO(fh.read())).load()
+def _load(src):
+    """src: a path, or the file's bytes."""
+    if not isinstance(src, (bytes, bytearray)):
+        with open(src, 'rb') as fh:
+            src = fh.read()
+    return _SafeUnpickler(io.BytesIO(src)).load()
 
 
 class NotMeasured(Exception):
@@ -102,9 +105,9 @@ def _pose(cv2, pts, kp, K, dist):
     """Camera pose and frame offset (keypoint frame = marker frame + offset)."""
     n = len(next(iter(pts.values())))
 
-    def fit(off):
+    def fit(off, every, tries):
         X, x = [], []
-        for i in range(0, n, 2):
+        for i in range(0, n, every):
             j = i + off
             if 0 <= j < len(kp):
                 for m, b in _B25.items():
@@ -115,7 +118,7 @@ def _pose(cv2, pts, kp, K, dist):
             return None
         X, x = np.array(X, np.float64), np.array(x, np.float64)
         try:
-            ok, rv, tv, inl = cv2.solvePnPRansac(X, x, K, dist, reprojectionError=12.0, iterationsCount=500,
+            ok, rv, tv, inl = cv2.solvePnPRansac(X, x, K, dist, reprojectionError=12.0, iterationsCount=tries,
                                                  flags=cv2.SOLVEPNP_ITERATIVE)
             if not ok or inl is None or len(inl) < 30:
                 return None
@@ -125,39 +128,40 @@ def _pose(cv2, pts, kp, K, dist):
         p = cv2.projectPoints(X, rv, tv, K, dist)[0][:, 0]
         return float(np.median(np.linalg.norm(p - x, axis=1))), rv, tv, off
     best = None
-    for step, span in ((8, None), (3, 2), (1, 3)):
+    # A quick look at every 8th frame finds the neighbourhood; the last pass is exact.
+    for step, span, every, tries in ((8, None, 8, 60), (3, 2, 8, 60), (1, 3, 2, 500)):
+        if step == 1 and best:
+            best = (1e9, *best[1:])
         offs = (range(-10, max(60, len(kp) - n + 30), step) if span is None
                 else [best[3] + step * k for k in range(-span, span + 1)] if best else [])
         for off in offs:
-            r = fit(off)
+            r = fit(off, every, tries)
             if r and (best is None or r[0] < best[0]):
                 best = r
     return best
 
 
-def _video_for(cv2, cams, cam, n_kp):
-    """OpenCap downloads can have the two phones' videos swapped: match by frame count."""
-    count = {c: int(cv2.VideoCapture(v['video']).get(cv2.CAP_PROP_FRAME_COUNT)) for c, v in cams.items()}
-    pick = min(count, key=lambda c: (abs(count[c] - n_kp), c != cam))
-    if abs(count[pick] - n_kp) > 3:
+def pick_video(counts, cam, n_kp):
+    """OpenCap downloads can have the two phones' videos swapped: match by frame count.
+    counts: {camera folder: frames in the video found there}."""
+    pick = min(counts, key=lambda c: (abs(counts[c] - n_kp), c != cam))
+    if abs(counts[pick] - n_kp) > 3:
         raise NotMeasured('the video does not match its tracking file')
-    return cams[pick]['video']
+    return pick
 
 
-def _pixel_turn(cv2, video, kp, pose, pts_hip, K, dist, f0, fs):
-    """Hip turning speed (deg/s, + = the swing's direction for a right-hander) on _TAU, two bands."""
-    err, rv, tv, off = pose
+def frames_needed(f0, fs):
+    """Video frame numbers to read, and the step between compared frames."""
     step = max(1, int(round(fs / 120.0)))
-    dt = step / fs
     lo, hi = f0 - int(round(.31 * fs)), f0 + int(round(.17 * fs))
-    cap, frames, i = cv2.VideoCapture(video), {}, 0
-    while i <= hi + step:
-        ok, im = cap.read()
-        if not ok:
-            break
-        if i >= lo and (i - lo) % step == 0:
-            frames[i] = cv2.cvtColor(im, cv2.COLOR_BGR2GRAY)
-        i += 1
+    return list(range(max(lo, 0), hi + step + 1, step)), step
+
+
+def _pixel_turn(cv2, frames, kp, pose, pts_hip, K, dist, f0, fs, step):
+    """Hip turning speed (deg/s, + = the swing's direction for a right-hander) on _TAU, two bands.
+    frames: {frame number: grey image}."""
+    err, rv, tv, off = pose
+    dt = step / fs
     if len(frames) < 20:
         raise NotMeasured('the video ends before the swing')
     H, W = next(iter(frames.values())).shape
@@ -252,10 +256,20 @@ def view_angle(trc, rv, tv, cv2):
     return float(np.degrees(np.arctan2(C @ r, C @ f)))
 
 
-def measure(trc, cams, handedness='right'):
-    """Hip start for one swing. trc: the loaded .trc frame; cams: one find_trials() entry.
+def turns_left(trc, h):
+    """True for a left-hander's swing: the shoulders turn clockwise seen from above.
+    Checked whatever side was entered, because a wrong or missing one is easy."""
+    t = trc['Time'].values.astype(float)
+    v = _xyz(trc, 'L_shoulder_study') - _xyz(trc, 'r_shoulder_study')
+    a = np.unwrap(-np.arctan2(v[:, 2], v[:, 0]))
+    return float(np.interp(h + .03, t, a) - np.interp(h - .15, t, a)) < 0
 
-    Returns numbers only: {'t','hip','lead_ms','camera_deg','fit_px'}. Raises NotMeasured."""
+
+def plan(trc, cams, counts, handedness='right'):
+    """Everything up to reading the video: which one, and which frames.
+
+    trc: marker table; cams: {camera: {'keypoints','calib'}} (paths or bytes);
+    counts: {camera: frames in its video}. Raises NotMeasured."""
     if handedness == 'left':
         raise NotMeasured('left-handed hitters are not supported yet')
     import cv2
@@ -265,6 +279,8 @@ def measure(trc, cams, handedness='right'):
         raise NotMeasured('no hand markers')
     t = trc['Time'].values.astype(float)
     fs = 1 / np.median(np.diff(t))
+    if turns_left(trc, h):
+        raise NotMeasured('left-handed hitters are not supported yet')
     pts = {m: _xyz(trc, m) for m in _B25 if f'{m}_X' in trc.columns}
     why, best = 'no camera stood in front of the hitter, 5-36 degrees toward the catcher', None
     for cam, files in sorted(cams.items()):
@@ -280,9 +296,19 @@ def measure(trc, cams, handedness='right'):
             best = (cam, pose, kp, K, dist, az)
     if best is None:
         raise NotMeasured(why)
-    cam, pose, kp, K, dist, az = best
-    f0 = int(round((h - t[0]) * fs)) + pose[3]
-    px = _pixel_turn(cv2, _video_for(cv2, cams, cam, len(kp)), kp, pose, pts['midHip'], K, dist, f0, fs)
+    f0 = int(round((h - t[0]) * fs)) + best[1][3]
+    need, step = frames_needed(f0, fs)
+    return {'trc': trc, 'h': h, 't': t, 'fs': fs, 'hip3d': pts['midHip'], 'cam': best, 'f0': f0, 'step': step,
+            'frames': need, 'video': pick_video(counts, best[0], len(best[2]))}
+
+
+def finish(p, frames):
+    """The measurement, once the frames plan() asked for are read. Returns numbers only:
+    {'t','hip','lead_ms','camera_deg','fit_px'}. Raises NotMeasured."""
+    import cv2
+    cam, pose, kp, K, dist, az = p['cam']
+    trc, h, t, fs = p['trc'], p['h'], p['t'], p['fs']
+    px = _pixel_turn(cv2, frames, kp, pose, p['hip3d'], K, dist, p['f0'], fs, p['step'])
     m = _model()
     hip, low = np.interp(TT, _TAU, px['hip']), np.interp(TT, _TAU, px['low'])
     x = np.concatenate([hip / 500, low / 500, _model_inputs(trc, h)])
@@ -298,6 +324,23 @@ def measure(trc, cams, handedness='right'):
     return {'t': [round(float(v), 4) for v in h + TT], 'hip': [round(float(v), 1) for v in curve],
             'lead_ms': round(float(lead), 1),
             'camera_deg': round(az, 1), 'fit_px': round(pose[0], 1)}
+
+
+def measure(trc, cams, handedness='right'):
+    """One swing from files on disk. cams: one find_trials() entry."""
+    if handedness == 'left':
+        raise NotMeasured('left-handed hitters are not supported yet')
+    import cv2
+    counts = {c: int(cv2.VideoCapture(v['video']).get(cv2.CAP_PROP_FRAME_COUNT)) for c, v in cams.items()}
+    p = plan(trc, cams, counts, handedness)
+    cap, frames, want = cv2.VideoCapture(cams[p['video']]['video']), {}, set(p['frames'])
+    for i in range(p['frames'][-1] + 1):
+        ok, im = cap.read()
+        if not ok:
+            break
+        if i in want:
+            frames[i] = cv2.cvtColor(im, cv2.COLOR_BGR2GRAY)
+    return finish(p, frames)
 
 
 def parse_upload(text):

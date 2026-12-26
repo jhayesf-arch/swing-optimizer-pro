@@ -310,6 +310,14 @@ _TRUNK_METRICS = (
     'x_factor_stretch_deg', 'sequence_timing_ms', 'proper_sequence', 'torso_to_pelvis_rot_ratio',
     'torso_arm_sequence_gap_ms',
 )
+# What the hip rotation decides. Against lab capture (55 swings) phone markers were off
+# by 235 deg/s in peak hip speed, 21 deg in hip turn and 14 deg in separation; read
+# from video, by 47 deg/s, 8 deg and 4 deg.
+_HIP_METRICS = (
+    'peak_pelvis_omega_3d_deg_s', 'time_to_peak_pelvis_from_plant_ms', 'max_separation_deg',
+    'x_factor_stretch_deg', 'pelvis_rotation_at_contact_deg', 'pelvis_rotation_excursion_deg',
+    'torso_to_pelvis_rot_ratio',
+)
 _LEAD_ARM_METRICS = (
     'arm_ke_J', 'forearm_ke_J', 'total_energy_transfer_J', 'torso_to_arm_transfer_ratio',
     'energy_transfer_proxy_pct', 'torso_arm_sequence_gap_ms', 'estimated_hand_speed_mph',
@@ -340,6 +348,7 @@ def _capture_flags(diagnosis: dict) -> dict:
         'torso_peak_at_edge': bool(rot.get('torso_peak_at_edge')),
         'sequence_from_markers': rot.get('sequence_source') in ('trc_markers', 'video', 'video_missing'),
         'sequence_video_missing': rot.get('sequence_source') == 'video_missing',
+        'hips_from_video': rot.get('sequence_source') == 'video',
         'sequence_signal_unstable': list(rot.get('sequence_signal_unstable') or []),
         'lead_arm_side': rot.get('lead_arm_side', 'l'),
         'sample_rate_hz': float(rot.get('sample_rate_hz') or 0.0),
@@ -382,8 +391,8 @@ def build_metric_evidence(diagnosis: dict) -> dict:
         for n in (*seq_metrics, 'torso_arm_sequence_gap_ms'):
             jump_caveats[n] = text
     if f['sequence_video_missing']:
-        for n in seq_metrics:
-            jump_caveats[n] = ('The hip turn could not be read from this swing\'s video, so its timing is '
+        for n in (*seq_metrics, *_HIP_METRICS):
+            jump_caveats[n] = ('The hip turn could not be read from this swing\'s video, so its hip numbers are '
                                'left out rather than mixed with the swings that were read from video.')
     for side in ('l', 'r'):
         side_jumps = {c: ts for c, ts in f['ik_branch_jumps'].items() if c.endswith('_' + side)}
@@ -507,6 +516,11 @@ def build_metric_evidence(diagnosis: dict) -> dict:
             # Shown only as a median over many swings that agree, so one swing's
             # joint-angle faults don't decide it.
             reliable, caveat = True, ''
+
+        if name in _HIP_METRICS and reliable and not caveat and not f['hips_from_video']:
+            caveat = ('From phone markers, which miss the start of the hip turn: in lab tests peak hip speed '
+                      'was typically off by 235 deg/s and hip turn by 21 deg. Uploading the whole OpenCap '
+                      'folder reads the hips from the video instead (47 deg/s and 8 deg).')
 
         # Every kinetic output lacks measured ground reaction force.
         if name.endswith(('_Nm', '_W', '_N')) or name.endswith('_ke_J'):

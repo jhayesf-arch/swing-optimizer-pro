@@ -176,6 +176,7 @@ document.addEventListener('DOMContentLoaded', () => {
     let currentViewFilename = '';
     let droppedTrcFiles = [];   // .trc files dropped together with the .mot files
     let pendingVideoFiles = []; // swing videos dropped or chosen with the .mot files
+    let pendingFolder = null;   // an OpenCap download folder, sorted by hip/hip.js
     // The video for the report on screen: { blob, url, offset, onOffset } or null.
     let currentVideo = null;
     // Free-text caveat about how the swings were captured (equipment, quality).
@@ -225,6 +226,22 @@ document.addEventListener('DOMContentLoaded', () => {
         if (e.target.files.length) {
             promptDemographicsForUpload(Array.from(e.target.files));
         }
+    });
+
+    // A whole OpenCap folder: motion, markers, model and videos in one pick. The hips
+    // are read from the videos on this device; only the numbers are sent.
+    const folderInput = document.getElementById('folder-input');
+    const folderLabel = document.getElementById('folder-label');
+    if (folderInput) folderInput.addEventListener('change', () => {
+        const files = Array.from(folderInput.files || []);
+        folderInput.value = '';
+        if (!files.length) return;
+        const f = window.BiostrikeHip.sortFolder(files);
+        if (!f.mot.length) { showError('No swings (.mot files) found in that folder. Choose the folder OpenCap downloaded.'); return; }
+        promptDemographicsForUpload([...f.mot, ...f.trc, ...f.videos]);
+        pendingFolder = f;
+        const n = Object.keys(f.trials).length;
+        folderLabel.textContent = `${f.mot.length} swing${f.mot.length === 1 ? '' : 's'} found` + (n ? ', hips will be read from the videos on this device' : ', no videos to read the hips from');
     });
 
     trcInput.addEventListener('change', (e) => {
@@ -377,7 +394,7 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('btn-run-physics').addEventListener('click', () => {
         hideDemoModal();
         if (!pendingUploadFiles || !pendingUploadFiles.length) return;
-        if (pendingUploadFiles.length === 1) handleUpload(pendingUploadFiles[0]);
+        if (pendingUploadFiles.length === 1 && !pendingFolder) handleUpload(pendingUploadFiles[0]);
         else handleBatchUpload(pendingUploadFiles);
     });
 
@@ -395,6 +412,8 @@ document.addEventListener('DOMContentLoaded', () => {
         if (modelInput) modelInput.value = '';
         if (dynLabel) dynLabel.textContent = '';
         droppedTrcFiles = [];
+        pendingFolder = null;
+        if (folderLabel) folderLabel.textContent = '';
         if (videoInput) videoInput.value = '';
         setPendingVideos([]);
         hideViewSelector();
@@ -1042,6 +1061,21 @@ document.addEventListener('DOMContentLoaded', () => {
         if (demo.handedness) formData.append('handedness', demo.handedness);
         const athleteId = window.BiostrikeAccount?.uploadAthleteId();
         if (athleteId) formData.append('athlete_id', athleteId);
+        if (pendingFolder) {
+            if (pendingFolder.osim && !(modelInput && modelInput.files[0])) formData.append('model_file', pendingFolder.osim);
+            if (window.BiostrikeHip.hasVideos(pendingFolder)) {
+                const note = document.getElementById('loading-note'), usual = note.textContent;
+                try {
+                    const r = await window.BiostrikeHip.readHips(pendingFolder, demo.handedness || 'right', (n, of, first) => {
+                        note.textContent = first ? 'Getting the video reader ready. The first time takes about a minute.'
+                            : `Reading the hips from swing video ${n + 1} of ${of}, on this device.`;
+                    });
+                    if (Object.keys(r.hips).length) formData.append('hip_video', JSON.stringify(r.hips));
+                    if (Object.keys(r.skipped).length) console.info('[hip] skipped', r.skipped);
+                } catch (e) { console.warn('[hip] not available, continuing without video', e); }
+                note.textContent = usual;
+            }
+        }
 
         const doUpload = () => fetch(`${API_BASE}/api/analyze/batch`, { method: 'POST', body: formData, headers: uploadHeaders(), credentials: 'same-origin' });
         try {
@@ -2314,6 +2348,8 @@ document.addEventListener('DOMContentLoaded', () => {
     // Utilities
     // -----------------------------------------
     function promptDemographicsForUpload(files) {
+        pendingFolder = null;
+        if (folderLabel) folderLabel.textContent = '';
         const list = Array.isArray(files) ? files : [files];
         const mots = list.filter(f => f.name.endsWith('.mot'));
         if (!mots.length) {
