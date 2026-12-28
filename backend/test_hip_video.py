@@ -4,6 +4,7 @@ import json
 import numpy as np
 import pytest
 
+import analyzer as A
 import hip_video as H
 from analyzer import RefinedHittingOptimizer
 from mechanics_score import compute_mechanics_score
@@ -71,9 +72,7 @@ def test_upload_is_checked():
         H.parse_upload('[]')
 
 
-def test_refuses_left_handers_and_unsafe_pickles(tmp_path):
-    with pytest.raises(H.NotMeasured, match='left-handed'):
-        H.measure(None, {}, 'left')
+def test_refuses_unsafe_pickles(tmp_path):
     p = tmp_path / 'x.pkl'
     p.write_bytes(b"cos\nsystem\n(S'true'\ntR.")
     with pytest.raises(Exception, match='blocked'):
@@ -124,3 +123,41 @@ def test_hip_numbers_say_where_they_came_from():
                                             '_rotation_context': {'sequence_source': src}})['peak_pelvis_omega_3d_deg_s']
     assert 'phone markers' in ev('trc_markers')['caveat'] and ev('trc_markers')['reliable']
     assert ev('video')['reliable'] and 'phone markers' not in ev('video')['caveat']
+
+
+def test_a_left_hander_is_the_mirrored_right_hander():
+    t = np.arange(150) / FS
+    turn = 100. * _ramp(t, 1.0, 0.30)
+    righty = _segment_markers(t, turn, turn)
+    lefty = H.mirror_markers(righty)
+    assert H.turns_left(lefty, 1.25) and not H.turns_left(righty, 1.25)
+    back = H.mirror_markers(lefty)                      # twice is a no-op
+    for c in righty.columns:
+        assert np.allclose(back[c], righty[c]), c
+
+
+def test_every_marker_swaps_sides():
+    for a, b in (('L.ASIS_study', 'r.ASIS_study'), ('L_shoulder_study', 'r_shoulder_study'), ('LHip', 'RHip'),
+                 ('LWrist', 'RWrist'), ('L_ankle_study', 'r_ankle_study')):
+        assert H._other_side(a) == b and H._other_side(b) == a
+    for same in ('midHip', 'Neck', 'C7_study'):
+        assert H._other_side(same) == same
+    assert [H._MIRROR_KP[k] for k in H._MIRROR_KP] == list(range(25))
+    for name, k in H._B25.items():
+        assert H._B25[H._other_side(name)] == H._MIRROR_KP[k]
+
+
+def test_swings_that_turned_the_other_way_are_dropped_when_the_side_is_unknown():
+    hips = {'a': {'left': True}, 'b': {'left': True}, 'c': {'left': False}}
+    assert H.agree_on_side(hips) == 1 and set(hips) == {'a', 'b'}
+    assert H.agree_on_side({'a': {'left': False}}) == 0
+
+
+def test_the_correction_turns_a_left_handers_hips_the_right_way():
+    t = np.arange(int(2.5 * FS)) / FS
+    turn = -40 * _ramp(t, 1.15, 0.15)
+    rate = np.gradient(np.radians(turn), t)
+    hip = _hip(70)
+    fixed = turn + np.degrees(A.hip_video_shift(t, rate, hip))
+    want = float(np.trapezoid(hip['hip'], hip['t']))
+    assert abs((fixed[0] - fixed[-1]) - want) < 12

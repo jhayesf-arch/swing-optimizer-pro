@@ -10,12 +10,14 @@ sliding across the hips. This module measures it there:
    cylinder, which gives the turning speed with nothing trained;
 3. average that with a linear model trained on the lab swings (hip_video_model.npz).
 
-On hitters left out of training, the typical error in the hip start was 17 ms at
-120 fps and 20 ms at 60 fps, against 74 ms for OpenCap (65 swings, 8 hitters).
+On hitters left out of training, the typical error in the hip start was 18 ms,
+against 74 ms for OpenCap (65 swings, 8 hitters). The error is not even across
+hitters: one with a very long, early hip turn read 88 ms short, and that turn 50
+degrees short. That was also the only left-hander tested. Left-handers are read as the
+mirrored right-hander, which did not explain the miss.
 
-Limits, enforced below: right-handed hitters only (it failed on the one lefty), and
-the camera must stand in front of the hitter, 5-36 degrees toward the catcher. It
-gives WHEN the hips start, not how far or how fast they turn.
+Limit, enforced below: the camera must stand in front of the hitter, 5-36 degrees
+toward the catcher.
 
 Runs on the coach's own device, in tools/upload_history.py or in the web page
 (docs/hip/), and only numbers are uploaded. Needs opencv, numpy, scipy, pandas.
@@ -257,21 +259,61 @@ def view_angle(trc, rv, tv, cv2):
 
 
 def turns_left(trc, h):
-    """True for a left-hander's swing: the shoulders turn clockwise seen from above.
-    Checked whatever side was entered, because a wrong or missing one is easy."""
+    """True for a left-hander's swing: the shoulders turn clockwise seen from above."""
     t = trc['Time'].values.astype(float)
     v = _xyz(trc, 'L_shoulder_study') - _xyz(trc, 'r_shoulder_study')
     a = np.unwrap(-np.arctan2(v[:, 2], v[:, 0]))
     return float(np.interp(h + .03, t, a) - np.interp(h - .15, t, a)) < 0
 
 
-def plan(trc, cams, counts, handedness='right'):
+# A left-hander is read as the right-hander in the mirror: markers, keypoints, camera
+# and video are all reflected, so nothing downstream knows the difference.
+_MIRROR_KP = list(range(25))
+for _a, _b in ((15, 16), (17, 18), (2, 5), (3, 6), (4, 7), (9, 12), (10, 13), (11, 14), (22, 19), (23, 20), (24, 21)):
+    _MIRROR_KP[_a], _MIRROR_KP[_b] = _b, _a
+
+
+def _other_side(marker):
+    m = re.match(r'([LRlr])([._].*|[A-Z].*)$', marker)
+    return {'L': 'r', 'r': 'L'}.get(m[1], m[1]) + m[2] if m and m[2][0] in '._' else \
+        {'L': 'R', 'R': 'L'}.get(m[1], m[1]) + m[2] if m else marker
+
+
+def mirror_markers(trc):
+    out = trc.copy()
+    for c in trc.columns:
+        name, _, axis = c.rpartition('_')
+        src = f'{_other_side(name)}_{axis}'
+        if axis in ('X', 'Y', 'Z') and name and src in trc.columns:
+            out[c] = trc[src].values * (-1 if axis == 'X' else 1)
+    return out
+
+
+def _mirror_camera(kp, K, dist, width):
+    kp, K, dist = kp[:, _MIRROR_KP].copy(), K.copy(), dist.copy()
+    kp[..., 0] = width - 1 - kp[..., 0]
+    K[0, 2] = width - 1 - K[0, 2]
+    if len(dist) > 3:
+        dist[3] = -dist[3]              # the sideways tangential term
+    return kp, K, dist
+
+
+def agree_on_side(hips):
+    """Drop swings that turned the other way from most of the same hitter's (for when
+    the batting side isn't known): those are tracking errors. Returns how many."""
+    left = sum(v['left'] for v in hips.values())
+    odd = [k for k, v in hips.items() if v['left'] != (left * 2 > len(hips))]
+    for k in odd:
+        del hips[k]
+    return len(odd)
+
+
+def plan(trc, cams, counts, handedness=None):
     """Everything up to reading the video: which one, and which frames.
 
     trc: marker table; cams: {camera: {'keypoints','calib'}} (paths or bytes);
-    counts: {camera: frames in its video}. Raises NotMeasured."""
-    if handedness == 'left':
-        raise NotMeasured('left-handed hitters are not supported yet')
+    counts: {camera: frames in its video}; handedness: 'right', 'left' or None to
+    go by the way the shoulders turn. Raises NotMeasured."""
     import cv2
     trc = fill_gaps(trc)
     h = hand_peak_time(trc)
@@ -279,14 +321,22 @@ def plan(trc, cams, counts, handedness='right'):
         raise NotMeasured('no hand markers')
     t = trc['Time'].values.astype(float)
     fs = 1 / np.median(np.diff(t))
-    if turns_left(trc, h):
-        raise NotMeasured('left-handed hitters are not supported yet')
+    left = turns_left(trc, h)
+    if handedness and left != (handedness == 'left'):
+        raise NotMeasured(f'the shoulders turned the wrong way for a {handedness}-handed hitter (check their batting side)')
+    if left:
+        trc = mirror_markers(trc)
     pts = {m: _xyz(trc, m) for m in _B25 if f'{m}_X' in trc.columns}
     why, best = 'no camera stood in front of the hitter, 5-36 degrees toward the catcher', None
     for cam, files in sorted(cams.items()):
         kp = _hitter_keypoints(files['keypoints'])
         cal = _load(files['calib'])
         K, dist = np.asarray(cal['intrinsicMat'], float), np.asarray(cal['distortion'], float).ravel()
+        if left:
+            # OpenCap may store the size of the unrotated image; the centre tells which side is the width.
+            size = np.ravel(cal['imageSize']).astype(float)
+            width = min(size, key=lambda w: abs(w / 2 - K[0, 2]))
+            kp, K, dist = _mirror_camera(kp, K, dist, width)
         pose = _pose(cv2, pts, kp, K, dist)
         if pose is None or pose[0] > MAX_POSE_ERR_PX:
             why = 'the camera position could not be worked out'
@@ -299,15 +349,17 @@ def plan(trc, cams, counts, handedness='right'):
     f0 = int(round((h - t[0]) * fs)) + best[1][3]
     need, step = frames_needed(f0, fs)
     return {'trc': trc, 'h': h, 't': t, 'fs': fs, 'hip3d': pts['midHip'], 'cam': best, 'f0': f0, 'step': step,
-            'frames': need, 'video': pick_video(counts, best[0], len(best[2]))}
+            'left': left, 'frames': need, 'video': pick_video(counts, best[0], len(best[2]))}
 
 
 def finish(p, frames):
     """The measurement, once the frames plan() asked for are read. Returns numbers only:
-    {'t','hip','lead_ms','camera_deg','fit_px'}. Raises NotMeasured."""
+    {'t','hip','lead_ms','left','camera_deg','fit_px'}. Raises NotMeasured."""
     import cv2
     cam, pose, kp, K, dist, az = p['cam']
     trc, h, t, fs = p['trc'], p['h'], p['t'], p['fs']
+    if p['left']:
+        frames = {i: np.ascontiguousarray(f[:, ::-1]) for i, f in frames.items()}
     px = _pixel_turn(cv2, frames, kp, pose, p['hip3d'], K, dist, p['f0'], fs, p['step'])
     m = _model()
     hip, low = np.interp(TT, _TAU, px['hip']), np.interp(TT, _TAU, px['low'])
@@ -322,14 +374,12 @@ def finish(p, frames):
     if abs(lead) > 220:
         raise NotMeasured('no clear start to the turn')
     return {'t': [round(float(v), 4) for v in h + TT], 'hip': [round(float(v), 1) for v in curve],
-            'lead_ms': round(float(lead), 1),
+            'lead_ms': round(float(lead), 1), 'left': bool(p['left']),
             'camera_deg': round(az, 1), 'fit_px': round(pose[0], 1)}
 
 
-def measure(trc, cams, handedness='right'):
+def measure(trc, cams, handedness=None):
     """One swing from files on disk. cams: one find_trials() entry."""
-    if handedness == 'left':
-        raise NotMeasured('left-handed hitters are not supported yet')
     import cv2
     counts = {c: int(cv2.VideoCapture(v['video']).get(cv2.CAP_PROP_FRAME_COUNT)) for c, v in cams.items()}
     p = plan(trc, cams, counts, handedness)

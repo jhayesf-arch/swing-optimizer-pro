@@ -122,11 +122,12 @@ which is what the literature reports and what sequences peak in the correct orde
 - **Precision:** about ±4–9 ms at 60–75 fps. Under 15 ms counts as "together".
 - **With swing videos** (`hip_video.py`, run on the coach's device by the website or `tools/upload_history.py`): the hip turn is read from
   the video instead, because the phone markers miss its start. Timed by when each turn reaches half
-  its peak speed. Typical error 17–20 ms (55 right-handed lab swings, each hitter left out in turn);
+  its peak speed. Typical error 18 ms (65 lab swings, 8 hitters, each left out in turn), but one hitter with a very long, early
+  hip turn read 88 ms short. Left-handers are read as the mirrored right-hander;
   full marks at 25–130 ms, the range of most lab swings. Swings whose video can't be read are left out.
   The same video reading corrects the pelvis angle itself, so every hip number follows it. Error
-  against the lab, phone markers → video: peak speed 235 → 47 °/s, turn 21 → 8°, separation gained
-  14 → 4°. In the browser it runs from `docs/hip/` (copies; `tools/sync_hip.sh`).
+  against the lab, phone markers → video: peak speed 217 → 52 °/s, turn 21 → 10°, separation gained
+  15 → 6°. In the browser it runs from `docs/hip/` (copies; `tools/sync_hip.sh`).
 - **Formula:** find the frame index of each peak with a sub-frame quadratic fit
   (~1 ms resolution instead of 17 ms), then:
   `Δt_ms = (peak_thorax_frac − peak_pelvis_frac) · dt · 1000`.

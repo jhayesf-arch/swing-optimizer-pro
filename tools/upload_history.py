@@ -31,8 +31,9 @@ When the folders are full OpenCap downloads (with Videos/), the hips are also re
 from the swing videos, on this computer: only the resulting numbers are uploaded,
 never the video. It needs a copy of the whole project (this file uses ../backend)
 and: pip install opencv-python-headless numpy scipy pandas. --no-videos skips it.
-Right-handed hitters only, and one phone must stand in front of the hitter, about
-20-30 degrees toward the catcher; other swings are uploaded without it.
+One phone must stand in front of the hitter, about 20-30 degrees toward the
+catcher; other swings are uploaded without it. Left-handers are read as the
+mirrored right-hander.
 
 Or point it straight at session folders with --sessions. The player is the
 folder name without a trailing number, so Brett-1 and Brett-2 are both Brett:
@@ -286,7 +287,7 @@ def main():
         print(f"\n{name} (profile {'updated' if cur else 'created'})")
         hips = {}
         def read_hips(key, s, names):
-            jobs = hip_jobs(key, s, names, ath.get("handedness") or "right") if videos else []
+            jobs = hip_jobs(key, s, names, ath.get("handedness")) if videos else []
             if not jobs:
                 return
             print(f"   {label_of(key)}: reading {len(jobs)} video(s)...", end=" ", flush=True)
@@ -298,6 +299,11 @@ def main():
                         hips[stem] = got
                     else:
                         why[reason] = why.get(reason, 0) + 1
+            if not ath.get("handedness") and hips:
+                import hip_video
+                odd = hip_video.agree_on_side(hips)
+                if odd:
+                    why["it turned the other way from the rest"] = odd
             print(f"{len(jobs) - sum(why.values())} read" + "".join(f"; {n} not: {r}" for r, n in why.items()))
         if a.combine and len(sessions) > 1:
             # One batch over every session. Files get the session as a prefix so two

@@ -9,7 +9,7 @@
 
     function call(msg, transfer) {
         if (!worker) {
-            worker = new Worker(BASE + 'hip-worker.js?v=1');
+            worker = new Worker(BASE + 'hip-worker.js?v=2');
             const fail = e => { waiting.forEach(w => w.reject(new Error(e.message || 'worker failed'))); waiting.clear(); worker = null; };
             worker.onerror = fail;
             worker.onmessage = ({ data }) => {
@@ -125,12 +125,11 @@
         } finally { v.removeAttribute('src'); v.load(); URL.revokeObjectURL(url); }
     }
 
-    // folder: sortFolder(); hand: 'right'|'left'. Returns { hips: {stem: numbers}, skipped: {reason: count} }.
+    // folder: sortFolder(); hand: 'right', 'left' or '' to go by the way each swing turns. Returns { hips: {stem: numbers}, skipped: {reason: count} }.
     async function readHips(folder, hand, progress) {
         const hips = {}, skipped = {}, skip = r => { skipped[r] = (skipped[r] || 0) + 1; };
         const trc = new Map(folder.trc.map(f => [stem(f.name), f]));
         const jobs = folder.mot.map(f => stem(f.name)).filter(s => folder.trials[s] && trc.has(s));
-        if (hand === 'left') { jobs.forEach(() => skip('left-handed hitters are not supported yet')); return { hips, skipped, total: jobs.length }; }
         if (jobs.length) { progress?.(0, jobs.length, true); await call({ op: 'load' }); }
         for (let n = 0; n < jobs.length; n++) {
             progress?.(n, jobs.length, false);
@@ -146,6 +145,10 @@
                 const r = await call({ op: 'finish', idx: f.idx, gray: f.gray, w: f.w, h: f.h }, [f.gray.buffer]);
                 if (r.reason) skip(r.reason); else hips[jobs[n]] = r.result;
             } catch (e) { console.warn('[hip]', jobs[n], e); skip(/can't play/.test(e.message) ? e.message : 'the video could not be read'); }
+        }
+        if (!hand) {   // side not known: swings that turned the other way from most are tracking errors
+            const all = Object.entries(hips), left = all.filter(([, v]) => v.left).length * 2 > all.length;
+            all.filter(([, v]) => v.left !== left).forEach(([k]) => { delete hips[k]; skip('it turned the other way from the rest'); });
         }
         return { hips, skipped, total: jobs.length };
     }

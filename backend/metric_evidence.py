@@ -310,9 +310,9 @@ _TRUNK_METRICS = (
     'x_factor_stretch_deg', 'sequence_timing_ms', 'proper_sequence', 'torso_to_pelvis_rot_ratio',
     'torso_arm_sequence_gap_ms',
 )
-# What the hip rotation decides. Against lab capture (55 swings) phone markers were off
-# by 235 deg/s in peak hip speed, 21 deg in hip turn and 14 deg in separation; read
-# from video, by 47 deg/s, 8 deg and 4 deg.
+# What the hip rotation decides. Against lab capture (65 swings, 8 hitters) phone markers were off
+# by 217 deg/s in peak hip speed, 21 deg in hip turn and 15 deg in separation gained;
+# read from video, by 52 deg/s, 10 deg and 6 deg.
 _HIP_METRICS = (
     'peak_pelvis_omega_3d_deg_s', 'time_to_peak_pelvis_from_plant_ms', 'max_separation_deg',
     'x_factor_stretch_deg', 'pelvis_rotation_at_contact_deg', 'pelvis_rotation_excursion_deg',
@@ -519,8 +519,8 @@ def build_metric_evidence(diagnosis: dict) -> dict:
 
         if name in _HIP_METRICS and reliable and not caveat and not f['hips_from_video']:
             caveat = ('From phone markers, which miss the start of the hip turn: in lab tests peak hip speed '
-                      'was typically off by 235 deg/s and hip turn by 21 deg. Uploading the whole OpenCap '
-                      'folder reads the hips from the video instead (47 deg/s and 8 deg).')
+                      'was typically off by 217 deg/s and hip turn by 21 deg. Uploading the whole OpenCap '
+                      'folder reads the hips from the video instead (52 deg/s and 10 deg).')
 
         # Every kinetic output lacks measured ground reaction force.
         if name.endswith(('_Nm', '_W', '_N')) or name.endswith('_ke_J'):

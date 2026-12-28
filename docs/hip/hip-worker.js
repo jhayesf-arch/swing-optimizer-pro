@@ -10,7 +10,7 @@ function start(base) {
         const py = await loadPyodide({ indexURL: PYODIDE });
         await py.loadPackage(['numpy', 'scipy', 'pandas', 'opencv-python'], { messageCallback: () => {} });
         for (const f of ['signals.py', 'hip_video.py', 'hip_video_model.npz']) {
-            const r = await fetch(base + f);
+            const r = await fetch(base + f + '?v=2');
             if (!r.ok) throw new Error('missing ' + f);
             py.FS.writeFile('/home/pyodide/' + f, new Uint8Array(await r.arrayBuffer()));
         }
@@ -24,7 +24,7 @@ def plan(trc, cams, hand):
     cams = cams.to_py()
     try:
         _plan = H.plan(read_trc(trc), {c: {'keypoints': bytes(v['keypoints']), 'calib': bytes(v['calib'])} for c, v in cams.items()},
-                       {c: v['count'] for c, v in cams.items()}, hand)
+                       {c: v['count'] for c, v in cams.items()}, hand or None)
     except H.NotMeasured as e:
         return json.dumps({'reason': str(e)})
     return json.dumps({'video': _plan['video'], 'frames': _plan['frames']})

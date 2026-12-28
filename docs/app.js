@@ -1066,7 +1066,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (window.BiostrikeHip.hasVideos(pendingFolder)) {
                 const note = document.getElementById('loading-note'), usual = note.textContent;
                 try {
-                    const r = await window.BiostrikeHip.readHips(pendingFolder, demo.handedness || 'right', (n, of, first) => {
+                    const r = await window.BiostrikeHip.readHips(pendingFolder, demo.handedness || '', (n, of, first) => {
                         note.textContent = first ? 'Getting the video reader ready. The first time takes about a minute.'
                             : `Reading the hips from swing video ${n + 1} of ${of}, on this device.`;
                     });
