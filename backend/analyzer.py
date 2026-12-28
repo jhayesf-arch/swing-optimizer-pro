@@ -1411,9 +1411,11 @@ class RefinedHittingOptimizer:
         # OpenCap's hip markers, which miss the start of the turn. The pelvis angle is
         # corrected here, once, so speed, turn, direction and energy all follow; the
         # same angle is taken off the trunk twist, so the torso itself is unchanged.
+        _uncorrected = None
         if isinstance(hip_video, dict) and HAS_SCIPY:
             _shift = hip_video_shift(data['time'].values, np.gradient(
                 butter_lowpass_filter(pelvis_angle_unwrapped, 15.0, fs), dt), hip_video)
+            _uncorrected = pelvis_angle_unwrapped
             pelvis_angle_unwrapped = pelvis_angle_unwrapped + _shift
             lumbar_angle_unwrapped = lumbar_angle_unwrapped - _shift
 
@@ -1461,6 +1463,16 @@ class RefinedHittingOptimizer:
             shoulder_omega  = np.gradient(shoulder_smooth, dt)
             shoulder_alpha  = np.gradient(shoulder_omega, dt)
         
+        # The swing's landmarks (start, hip peak as the end of "up to contact") always come
+        # from the uncorrected hips. The video moves the hip peak earlier; when it moved
+        # the landmarks too, every window ending there was cut short, and lead-leg
+        # block, torso direction and follow-through changed although nothing about
+        # them had been measured differently.
+        ev_angle, ev_omega = pelvis_angle, pelvis_omega
+        if _uncorrected is not None:
+            ev_angle = butter_lowpass_filter(_uncorrected, cutoff_hz, fs)
+            ev_omega = savgol_smooth_and_diff(ev_angle, window=window_size, polyorder=3, deriv=1, dt=dt)
+
         trunk_I = self.segments['trunk']['I']
         hip_inertia = trunk_I
         hip_torque = hip_inertia * pelvis_alpha
@@ -1525,13 +1537,13 @@ class RefinedHittingOptimizer:
         if hand_frame is not None:
             pk_lo = max(0, hand_frame - int(round(0.40 * fs)))
             pk_hi = min(_n, hand_frame + int(round(0.10 * fs)) + 1)
-            _turn = float(pelvis_angle[hand_frame] - pelvis_angle[pk_lo])
+            _turn = float(ev_angle[hand_frame] - ev_angle[pk_lo])
             swing_dir = 1.0 if _turn >= 0 else -1.0
-            peak_pelvis_frame_global = _window_peak(swing_dir * pelvis_omega, pk_lo, pk_hi)
+            peak_pelvis_frame_global = _window_peak(swing_dir * ev_omega, pk_lo, pk_hi)
         else:
             pk_lo, pk_hi = 0, _n
-            peak_pelvis_frame_global = int(np.argmax(np.abs(pelvis_omega)))
-            swing_dir = 1.0 if pelvis_omega[peak_pelvis_frame_global] >= 0 else -1.0
+            peak_pelvis_frame_global = int(np.argmax(np.abs(ev_omega)))
+            swing_dir = 1.0 if ev_omega[peak_pelvis_frame_global] >= 0 else -1.0
         swing_start = 0
         _max_swing_frames = int(0.60 * fs)   # 600ms hard bound
 
@@ -1542,7 +1554,7 @@ class RefinedHittingOptimizer:
             swing_start = int(np.argmin(np.abs(times - fp_time)))
         else:
             pk = peak_pelvis_frame_global
-            peak_omega_dgs = abs(pelvis_omega[pk]) * 180.0 / np.pi
+            peak_omega_dgs = abs(ev_omega[pk]) * 180.0 / np.pi
             onset_thr_dgs = max(20.0, peak_omega_dgs * 0.12)   # deg/s
             onset_thr_rad = onset_thr_dgs * np.pi / 180.0      # rad/s
             search_lo = max(0, pk - _max_swing_frames)
@@ -1552,7 +1564,7 @@ class RefinedHittingOptimizer:
             above = False
             ss_found = False
             for i in range(pk - 1, search_lo - 1, -1):
-                if abs(pelvis_omega[i]) >= onset_thr_rad:
+                if abs(ev_omega[i]) >= onset_thr_rad:
                     above = True
                 else:
                     if above:
@@ -1597,7 +1609,10 @@ class RefinedHittingOptimizer:
             # under the anatomical ceiling while the signal it came from is wildly
             # past it — which is exactly how the monocular trial passed.
             _sep_raw_peak = float(marker_separation.get('max_separation_deg', 0.0))
-        pre_peak_sep = separation_full[swing_start:peak_pelvis_frame_global + 1]
+        # The hips' own peak, video-corrected when there is one (this is a hip measure).
+        _pw = (peak_pelvis_frame_global if _uncorrected is None
+               else max(swing_start, _window_peak(swing_dir * pelvis_omega, pk_lo, pk_hi)))
+        pre_peak_sep = separation_full[swing_start:_pw + 1]
         max_separation = float(np.max(np.abs(pre_peak_sep))) if len(pre_peak_sep) > 0 else float(np.max(np.abs(separation_full[swing_start:])))
         
         # Incorporating the Arms and Elbow details for Kinematics.
@@ -1684,6 +1699,12 @@ class RefinedHittingOptimizer:
         _ph = _window_peak(_pel_fwd, _pel_lo, _pel_hi)
         peak_hip_frac = _subframe_peak(_pel_fwd[:_ph + 2], _ph)
         peak_hip_frame = int(round(peak_hip_frac))
+        event_hip_frac = peak_hip_frac
+        if _uncorrected is not None:
+            _ev_fwd = np.where(swing_dir * ev_omega > 0, np.sqrt(
+                ev_omega**2 + _om1d('pelvis_tilt')**2 + _om1d('pelvis_list')**2), 0.0)
+            _ev = _window_peak(_ev_fwd, _pel_lo, _pel_hi)
+            event_hip_frac = _subframe_peak(_ev_fwd[:_ev + 2], _ev)
 
         # Thorax peak: search only within ±200ms of the pelvis peak.
         # This prevents large pre-swing setup movements (arms loading, etc.) from
@@ -1809,7 +1830,7 @@ class RefinedHittingOptimizer:
         eps = 1e-6
 
         # Axial pelvis speed in the swing direction, inside the hand-tied window.
-        peak_pelvis_w = float(max(0.0, swing_dir * pelvis_omega[peak_pelvis_frame_global]))
+        peak_pelvis_w = float(max(0.0, swing_dir * pelvis_omega[_pw]))
 
         # Constrain lumbar (torso) omega search to ±200ms around the pelvis peak.
         # Searching the full post-swing window (swing_start to end) picks up post-impact
@@ -2001,7 +2022,7 @@ class RefinedHittingOptimizer:
         _tr_lo = max(0, _pk_t - int(round(1.0 * fs)))
         transition_frame = min(swing_start, _pk_t)   # no reversal within 1 s: no clear top
         for i in range(_pk_t - 1, _tr_lo - 1, -1):
-            if swing_dir * pelvis_omega[i] <= 0:
+            if swing_dir * ev_omega[i] <= 0:
                 transition_frame = i
                 break
 
@@ -2197,7 +2218,11 @@ class RefinedHittingOptimizer:
             'time_to_peak_pelvis_ms': time_to_peak_pelvis_ms,
             # Exported so comprehensive_diagnosis() can express the peak relative to
             # the plant frame, which is not known until stride analysis has run.
-            'peak_pelvis_frame': float(peak_hip_frac),
+            # The landmark; hip_peak_frame is when the (video-corrected) hips turn fastest.
+            'peak_pelvis_frame': float(event_hip_frac),
+            'hip_peak_frame': float(peak_hip_frac),
+            'event_pelvis_omega': ev_omega,
+            'event_pelvis_angle': ev_angle,
             'contact_frame': int(contact_frame),
             'contact_before_swing_start': contact_before_swing_start,
         }
@@ -2242,7 +2267,7 @@ class RefinedHittingOptimizer:
             # Contact: the hand-anchored contact frame when the rotation step found
             # one, else peak pelvis angular velocity. Mapped into the .trc by time.
             mot_frame = int(rotation.get('contact_frame',
-                                         int(np.argmax(np.abs(rotation['pelvis_omega'])))))
+                                         int(np.argmax(np.abs(rotation.get('event_pelvis_omega', rotation['pelvis_omega']))))))
             mot_frame = min(mot_frame, len(data) - 1)
             contact = self._trc_index_at(trc_data, float(data['time'].values[mot_frame]))
 
@@ -2331,14 +2356,14 @@ class RefinedHittingOptimizer:
         # peak pelvis omega — the plant frame is the last frame before peak where omega
         # drops below a low threshold (50 deg/s), i.e. the last quiet moment before the swing.
         if rotation and 'pelvis_omega' in rotation:
-            pelvis_omega = rotation['pelvis_omega']
+            pelvis_omega = rotation.get('event_pelvis_omega', rotation['pelvis_omega'])
             pelvis_omega_abs_deg = np.abs(pelvis_omega) * 180.0 / np.pi
 
             peak_frame = int(np.argmax(pelvis_omega_abs_deg))
-            peak_sign = np.sign(rotation['pelvis_omega'][peak_frame])
+            peak_sign = np.sign(pelvis_omega[peak_frame])
             plant_frame = 0
             for i in range(peak_frame - 1, -1, -1):
-                if np.sign(rotation['pelvis_omega'][i]) != peak_sign and pelvis_omega_abs_deg[i] > 20.0:
+                if np.sign(pelvis_omega[i]) != peak_sign and pelvis_omega_abs_deg[i] > 20.0:
                     plant_frame = i
                     break
             if plant_frame == 0:
@@ -3243,7 +3268,7 @@ class RefinedHittingOptimizer:
         # real and diagnostic pattern, so the sign is preserved rather than clamped.
         time_to_peak_pelvis_from_plant_ms = 0.0
         if rotation and stride:
-            _peak_pelvis_frame = rotation.get('peak_pelvis_frame')
+            _peak_pelvis_frame = rotation.get('hip_peak_frame', rotation.get('peak_pelvis_frame'))
             _plant = stride.get('plant_frame')
             _dt_kin = kinematics['time'].diff().mean()
             if (_peak_pelvis_frame is not None and _plant is not None
@@ -3655,7 +3680,7 @@ class RefinedHittingOptimizer:
         plant = int(min(max(plant, 0), n - 2))
 
         # Contact proxy = peak pelvis angular velocity (consistent with the rest of the report).
-        pom = rotation.get('pelvis_omega')
+        pom = rotation.get('event_pelvis_omega', rotation.get('pelvis_omega'))
         if pom is not None and len(pom) >= n:
             contact = int(np.argmax(np.abs(np.asarray(pom[:n]))))
         else:
@@ -4099,8 +4124,8 @@ class RefinedHittingOptimizer:
         # A complete follow-through = 30-65° of continued rotation post-contact.
         ft_range = 0.0
         if rotation and 'pelvis_angle' in rotation and 'pelvis_omega' in rotation:
-            pelvis_ang = rotation['pelvis_angle']
-            pelvis_om  = rotation['pelvis_omega']
+            pelvis_ang = rotation.get('event_pelvis_angle', rotation['pelvis_angle'])
+            pelvis_om  = rotation.get('event_pelvis_omega', rotation['pelvis_omega'])
             pk = int(np.argmax(np.abs(pelvis_om)))
             if pk < len(pelvis_ang) - 1:
                 # Rotation from peak to the point where pelvis reverses or trial ends

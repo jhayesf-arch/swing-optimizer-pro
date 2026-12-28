@@ -161,3 +161,23 @@ def test_the_correction_turns_a_left_handers_hips_the_right_way():
     fixed = turn + np.degrees(A.hip_video_shift(t, rate, hip))
     want = float(np.trapezoid(hip['hip'], hip['t']))
     assert abs((fixed[0] - fixed[-1]) - want) < 12
+
+
+def test_reading_the_hips_from_video_changes_only_hip_numbers():
+    """The hip peak also marks "contact" for other measures; the video must not move it."""
+    t = np.arange(int(2.5 * FS)) / FS
+    mot = _mot(40 * _ramp(t, 1.15, 0.15), 60 * _ramp(t, 1.02, 0.30), fs=FS)
+    knee = 60 - 40 * _ramp(t, 1.0, 0.35)                       # front knee straightens through the swing
+    trc = _segment_markers(t, 40 * _ramp(t, 1.15, 0.15), 100 * _ramp(t, 1.02, 0.30))
+    def run(h):
+        o = _opt()
+        r = o.calculate_rotational_torques_refined(mot, hand_speed_peak_time_s=1.25, hip_video=h,
+                                                   marker_sequence=o.calculate_marker_sequence(trc))
+        block = o.calculate_lead_leg_block({'knee_l': knee, 'knee_r': np.full(len(t), 70.)}, r, {'plant_frame': 60})
+        return r, block
+    (a, block_a), (b, block_b) = run(None), run(_hip(70, t0=.95))
+    assert b['hip_peak_frame'] < a['hip_peak_frame'] - 1        # the video did move the hips
+    for k in ('swing_start_frame', 'peak_pelvis_frame', 'contact_frame', 'transition_frame', 'time_to_contact_s'):
+        assert a[k] == b[k], k
+    assert block_a['lead_leg_block_deg'] > 0 and block_a == block_b
+    assert np.allclose(a['event_pelvis_angle'], b['event_pelvis_angle'])
