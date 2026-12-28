@@ -18,7 +18,7 @@ mirrored right-hander, which did not explain the miss.
 
 Limit, enforced below: the camera must stand in front of the hitter, 16-36 degrees
 toward the catcher. Below 16 the lab swings hardly tested it (2 of 55), and 10 of 28
-swings filmed there read torso-first against 1 of 50 above (six hitters, Dec 2026).
+swings filmed there read torso-first against 1 of 50 above (five hitters, Dec 2026).
 
 Runs on the coach's own device, in tools/upload_history.py or in the web page
 (docs/hip/), and only numbers are uploaded. Needs opencv, numpy, scipy, pandas.

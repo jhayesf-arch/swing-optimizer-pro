@@ -47,14 +47,17 @@ website does and saves it to that player's History.
 """
 import argparse
 import getpass
+import http.client
 import json
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.request
 import uuid
 
+RETRY_WAIT_S = 10
 DEFAULT_API = "https://swing-optimizer-pro.onrender.com"
 IN, LB, OZ = 0.0254, 0.453592, 0.0283495
 
@@ -71,7 +74,7 @@ class Api:
         h.update(extra or {})
         return h
 
-    def _send(self, method, path, data=None, ctype=None, timeout=120):
+    def _send(self, method, path, data=None, ctype=None, timeout=120, tries=4):
         req = urllib.request.Request(self.base + path, data=data, method=method,
                                      headers=self._headers({"Content-Type": ctype} if ctype else None))
         try:
@@ -84,6 +87,19 @@ class Api:
             except Exception:
                 detail = None
             raise SystemExit(f"{method} {path} failed ({e.code}): {detail or e.reason}")
+        except urllib.error.URLError as e:
+            # Raised only while connecting or sending, so the server never got the whole
+            # request and trying again can't save a report twice.
+            if tries <= 1:
+                raise SystemExit(f"\nThe connection to the server kept dropping ({e.reason}). Players already marked "
+                                 "\"saved to History\" are done; run the command again with only the others.")
+            print("connection dropped, trying again...", end=" ", flush=True)
+            time.sleep(RETRY_WAIT_S)
+            return self._send(method, path, data, ctype, timeout, tries - 1)
+        except (ConnectionError, http.client.HTTPException) as e:
+            # Lost while waiting for the answer: the server may have finished the job.
+            raise SystemExit(f"\nThe connection was lost while waiting for the result ({type(e).__name__}). Check History: "
+                             "if this player's report is there it is done, otherwise run the command again.")
 
     def json(self, method, path, body=None, timeout=120):
         data = json.dumps(body).encode() if body is not None else None
