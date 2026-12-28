@@ -124,7 +124,8 @@ which is what the literature reports and what sequences peak in the correct orde
   the video instead, because the phone markers miss its start. Timed by when each turn reaches half
   its peak speed. Typical error 18 ms (65 lab swings, 8 hitters, each left out in turn), but one hitter with a very long, early
   hip turn read 88 ms short. Left-handers are read as the mirrored right-hander;
-  full marks at 25–130 ms, the range of most lab swings. Swings whose video can't be read are left out.
+  full marks at 25–130 ms, the range of most lab swings. Swings whose video can't be read are left out. The phone must be 16–36° toward the
+  catcher. An average needs at least 5 scored swings; below that no Swing Score is shown.
   The same video reading corrects the pelvis angle itself, so every hip number follows it. Error
   against the lab, phone markers → video: peak speed 217 → 52 °/s, turn 21 → 10°, separation gained
   15 → 6°. In the browser it runs from `docs/hip/` (copies; `tools/sync_hip.sh`).

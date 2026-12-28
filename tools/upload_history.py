@@ -31,8 +31,8 @@ When the folders are full OpenCap downloads (with Videos/), the hips are also re
 from the swing videos, on this computer: only the resulting numbers are uploaded,
 never the video. It needs a copy of the whole project (this file uses ../backend)
 and: pip install opencv-python-headless numpy scipy pandas. --no-videos skips it.
-One phone must stand in front of the hitter, about 20-30 degrees toward the
-catcher; other swings are uploaded without it. Left-handers are read as the
+One phone must stand across the plate, about 25 degrees toward the catcher (16-36
+works). Other swings keep their other numbers but get no hip numbers or score. Left-handers are read as the
 mirrored right-hander.
 
 Or point it straight at session folders with --sessions. The player is the
@@ -285,11 +285,12 @@ def main():
         ath = (api.json("PUT", f"/api/athletes/{cur['id']}", body) if cur
                else api.json("POST", "/api/athletes", body))
         print(f"\n{name} (profile {'updated' if cur else 'created'})")
-        hips = {}
+        hips, tried = {}, []
         def read_hips(key, s, names):
             jobs = hip_jobs(key, s, names, ath.get("handedness")) if videos else []
             if not jobs:
                 return
+            tried.append(key)
             print(f"   {label_of(key)}: reading {len(jobs)} video(s)...", end=" ", flush=True)
             from concurrent.futures import ProcessPoolExecutor
             why = {}
@@ -322,13 +323,14 @@ def main():
             names = s.get("names", {})
             if not names:
                 hips.clear()
+                tried.clear()
                 read_hips(key, s, names)
             fields = {"athlete_id": ath["id"], "skill_level": ath["skill_level"],
                       "handedness": ath.get("handedness"),
                       "height_m": ath.get("height_m"), "weight_kg": ath.get("weight_kg"),
                       "bat_mass_kg": ath.get("bat_mass_kg"), "bat_length_m": ath.get("bat_length_m"),
                       "label": (key if names else label_of(key))[:80],
-                      "hip_video": json.dumps(hips) if hips else None}
+                      "hip_video": json.dumps(hips) if tried else None}
             files = ([("files", f, names.get(f, os.path.basename(f))) for f in s["mot"]]
                      + [("trc_files", f, names.get(f, os.path.basename(f))) for f in s["trc"]]
                      + ([("model_file", s["osim"][0])] if s["osim"] else []))
@@ -336,7 +338,10 @@ def main():
             print(f"   {label}: analyzing {len(s['mot'])} swing(s)...", end=" ", flush=True)
             r = api.multipart("/api/analyze/batch", fields, files)
             saved = "saved to History" if r.get("report_id") else "NOT saved (check sign-in)"
+            note = (r.get("average") or {}).get("score_note")
             print(f"{r.get('n_swings', 0)} analyzed, {len(r.get('errors') or [])} failed; {saved}")
+            if note:
+                print(f"      No Swing Score. {note}")
     print("\nDone. Open the dashboard and pick a player under History.")
 
 

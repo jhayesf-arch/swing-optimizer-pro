@@ -9,7 +9,7 @@
 
     function call(msg, transfer) {
         if (!worker) {
-            worker = new Worker(BASE + 'hip-worker.js?v=2');
+            worker = new Worker(BASE + 'hip-worker.js?v=3');
             const fail = e => { waiting.forEach(w => w.reject(new Error(e.message || 'worker failed'))); waiting.clear(); worker = null; };
             worker.onerror = fail;
             worker.onmessage = ({ data }) => {

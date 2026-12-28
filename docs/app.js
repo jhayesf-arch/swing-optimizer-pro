@@ -533,7 +533,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const detail = rep.swing_score_detail || null;
         const score = (diagnosis.swing_score != null) ? Math.round(diagnosis.swing_score) : '—';
         const scoreNote = diagnosis.swing_score == null
-            ? esc((detail && detail.note) || 'Not enough reliable measurements to score this swing.')
+            ? esc(rep.score_note || (detail && detail.note) || 'Not enough reliable measurements to score this swing.')
             : (detail ? `Scored on ${detail.parts_scored} of ${detail.parts_total} research-backed parts (${Math.round((detail.coverage || 0) * 100)}% of the weight)` : '');
         const measuredHand = m.max_hand_speed_mph > 0;
         const hand = num(measuredHand ? m.max_hand_speed_mph : m.estimated_hand_speed_mph, 1);
@@ -1070,7 +1070,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         note.textContent = first ? 'Getting the video reader ready. The first time takes about a minute.'
                             : `Reading the hips from swing video ${n + 1} of ${of}, on this device.`;
                     });
-                    if (Object.keys(r.hips).length) formData.append('hip_video', JSON.stringify(r.hips));
+                    if (r.total) formData.append('hip_video', JSON.stringify(r.hips));
                     if (Object.keys(r.skipped).length) console.info('[hip] skipped', r.skipped);
                 } catch (e) { console.warn('[hip] not available, continuing without video', e); }
                 note.textContent = usual;
@@ -1130,7 +1130,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 diagnosis: {
                     swing_score: avg.swing_score,
                     efficiency_score: Math.round(mean(swings.map(s => s.efficiency_score || 0))),
-                    mechanics_score: averageMechanics(swings.map(s => s.mechanics_score)),
+                    mechanics_score: (m => m && avg.score_note ? { ...m, score: null, note: avg.score_note } : m)(averageMechanics(swings.map(s => s.mechanics_score))),
                     metrics: data.average_metrics || {},
                     phase_report: { ...avg, percentile_library_dims: libDims(avg.dimensions) },
                     findings: [], recommendations: [],
@@ -1271,6 +1271,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const circumference = 2 * Math.PI * 52;
         const dashVal = (swingScore / 100) * circumference;
         ringFill.style.strokeDasharray = `${dashVal} ${circumference}`;
+        ringFill.style.visibility = diagnosis.swing_score == null ? 'hidden' : '';
         ringFill.classList.remove('clr-green', 'clr-yellow', 'clr-red');
         if (swingScore >= 70) ringFill.classList.add('clr-green');
         else if (swingScore >= 45) ringFill.classList.add('clr-yellow');
@@ -1280,7 +1281,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (diagnosis.swing_score == null) {
             // Too little of this capture was reliable to score it honestly.
             swingEl.textContent = '—';
-            swingEl.title = (swingDetail && swingDetail.note) || 'Not enough reliable measurements to score this swing.';
+            swingEl.title = diagnosis.phase_report?.score_note || (swingDetail && swingDetail.note) || 'Not enough reliable measurements to score this swing.';
         } else {
             swingEl.title = swingDetail ? `Scored on ${swingDetail.parts_scored} of ${swingDetail.parts_total} research-backed parts` : '';
             animateCount(swingEl, swingScore, 0);
@@ -1311,7 +1312,8 @@ document.addEventListener('DOMContentLoaded', () => {
         if (avgNote) {
             if (rep.is_average) {
                 const rng = rep.swing_score_range;
-                avgNote.innerHTML = `<span class="accent">◆</span> Averaged across <strong>${rep.n_swings} swings</strong>`
+                avgNote.innerHTML = (rep.score_note ? `<strong>${rep.score_note}</strong><br>` : '')
+                    + `<span class="accent">◆</span> Averaged across <strong>${rep.n_swings} swings</strong>`
                     + (rng ? ` (scores ${rng[0]}–${rng[1]})` : '')
                     + (rep.variation ? ` · ${variationText(rep.variation)}` : '')
                     + ` — outlier trials excluded. Use the <em>Viewing</em> menu to inspect any single swing.`;

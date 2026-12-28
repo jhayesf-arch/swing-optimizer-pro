@@ -810,7 +810,8 @@ async def analyze_batch(
         # Hip turn read from each swing's video on the coach's computer: numbers only,
         # the videos themselves are never sent (tools/upload_history.py).
         try:
-            hips = parse_hip_video(hip_video) if hip_video else {}
+            # None: no videos were read. Empty: they were, but no swing's hips could be.
+            hips = parse_hip_video(hip_video) if hip_video else None
         except (ValueError, KeyError, TypeError):
             return JSONResponse(status_code=400, content={"success": False, "error": MSG_BAD_HIPS})
 
@@ -834,7 +835,7 @@ async def analyze_batch(
                 kin, trc_data = _crop_to_swing(kin, trc_data)
                 diag = opt.comprehensive_diagnosis(kin, name, trc_data=trc_data,
                                                    model_path=model_path or ENV_MODEL,
-                                                   hip_video=hips.get(stem.lower(), 'missing') if hips else None)
+                                                   hip_video=hips.get(stem.lower(), 'missing') if hips is not None else None)
                 rep = diag.get("phase_report", {})
 
                 # Kinematic sequence is small and worth having per swing; skeleton

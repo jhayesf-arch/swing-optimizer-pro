@@ -181,3 +181,30 @@ def test_reading_the_hips_from_video_changes_only_hip_numbers():
         assert a[k] == b[k], k
     assert block_a['lead_leg_block_deg'] > 0 and block_a == block_b
     assert np.allclose(a['event_pelvis_angle'], b['event_pelvis_angle'])
+
+
+def _scored(n, total=16):
+    dims = {'hand_speed': {'label': 'Hand', 'value': 20.0, 'stars': 3}}
+    return [{'index': i + 1, 'name': f's{i}', 'dimensions': dims, 'metrics': {}, 'overall_percentile': 50,
+             'swing_score': 60.0 if i < n else None} for i in range(total)]
+
+
+def test_no_average_score_from_fewer_than_five_swings():
+    from accounts import _summary
+    from subject_profile import aggregate_swings
+    few = aggregate_swings(_scored(4), 'high_school', 1.8, 75)['average']
+    assert few['swing_score'] is None and few['overall_percentile'] is None
+    assert few['score_note'].startswith('Not enough readable swings: 4 of 16')
+    assert few['dimensions']['hand_speed']['value'] == 20.0            # the rest of the report stays
+    enough = aggregate_swings(_scored(5), 'high_school', 1.8, 75)['average']
+    assert enough['swing_score'] == 60.0 and enough['score_note'] is None
+    row = _summary('batch', {'average': few, 'swings': [], 'n_swings': 16})
+    assert row['swing_score'] is None and row['mechanics'] is None and row['score_note']
+
+
+def test_low_camera_angles_are_not_read():
+    assert H.VIEW_DEG[0] == 16.0
+
+
+def test_videos_that_all_failed_are_not_the_same_as_no_videos():
+    assert H.parse_upload('{}') == {}

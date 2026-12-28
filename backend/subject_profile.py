@@ -281,6 +281,11 @@ def _handedness_summary(swings: List[Dict]) -> Dict:
     }
 
 
+# An average over fewer scored swings than this is not shown as a player's score:
+# single swings of one hitter differ by 20 points or more.
+MIN_SCORED_SWINGS = 5
+
+
 def aggregate_swings(
     swings: List[Dict],
     level: str,
@@ -428,6 +433,11 @@ def aggregate_swings(
     # A swing without enough reliable measurements has no score; it still
     # contributes its dimensions, but not to the score average.
     scores = [s["swing_score"] for s in usable if isinstance(s.get("swing_score"), (int, float))]
+    score_note = None
+    if len(scores) < MIN_SCORED_SWINGS:
+        score_note = (f"Not enough readable swings: {len(scores)} of {len(swings)} could be scored, "
+                      f"and an average needs at least {MIN_SCORED_SWINGS}.")
+        scores = []
     pcts = [s["overall_percentile"] for s in usable if isinstance(s.get("overall_percentile"), (int, float))]
     weighted_consistency = [
         (DIMENSION_WEIGHTS.get(k, 0.0), stats[k]["consistency"])
@@ -454,7 +464,8 @@ def aggregate_swings(
 
     average_report = {
         "swing_score": round(statistics.fmean(scores), 1) if scores else None,
-        "overall_percentile": int(round(statistics.fmean(pcts))) if pcts else None,
+        "overall_percentile": int(round(statistics.fmean(pcts))) if pcts and not score_note else None,
+        "score_note": score_note,
         "percentile_basis": usable[0].get("percentile_basis"),
         "skill_level": level,
         "phases": phases,

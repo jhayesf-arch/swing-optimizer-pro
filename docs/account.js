@@ -429,7 +429,7 @@
                         <td>${fmtDate(r.created_at)}${r.has_local_video ? ' <span class="tag-video">· video</span>' : ''}</td>
                         <td class="hide-sm num">${fmtNum(r.summary?.n_swings)}</td>
                         <td class="hide-sm">${esc(SKILLS[r.summary?.skill_level] || '')}</td>
-                        <td class="num"><strong>${fmtNum(r.summary?.swing_score)}</strong></td>
+                        <td class="num">${r.summary?.score_note ? `<span class="text-muted" title="${esc(r.summary.score_note)}">Not enough readable swings</span>` : `<strong>${fmtNum(r.summary?.swing_score)}</strong>`}</td>
                         <td class="hide-sm num">${fmtNum(r.summary?.mechanics)}</td>
                         <td class="hide-sm num">${r.summary?.variation ? `<span title="Speeds, stride and rotation vary ${fmtNum(r.summary.variation.cv_pct, 1)}% on average from swing to swing. Under 10% is steady, 20% or more is a lot.">${esc(r.summary.variation.label)} <span class="text-muted">±${fmtNum(r.summary.variation.cv_pct)}%</span></span>` : '—'}</td>
                         <td class="hide-sm num">${r.summary?.hand_speed_mph != null ? fmtNum(r.summary.hand_speed_mph, 1) + ' mph' : '—'}</td>

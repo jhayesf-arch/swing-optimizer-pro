@@ -141,7 +141,8 @@ def _summary(kind: str, payload: dict) -> dict:
         avg = payload.get("average") or {}
         return {"swing_score": avg.get("swing_score"), "n_swings": payload.get("n_swings"),
                 "skill_level": payload.get("skill_level"),
-                "mechanics": _average_mechanics(payload.get("swings") or []),
+                "score_note": avg.get("score_note"),
+                "mechanics": None if avg.get("score_note") else _average_mechanics(payload.get("swings") or []),
                 "consistency": avg.get("overall_consistency"),
                 "variation": avg.get("variation"),
                 "hand_speed_mph": (payload.get("average_metrics") or {}).get("estimated_hand_speed_mph")}

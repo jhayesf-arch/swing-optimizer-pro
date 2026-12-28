@@ -16,8 +16,9 @@ hitters: one with a very long, early hip turn read 88 ms short, and that turn 50
 degrees short. That was also the only left-hander tested. Left-handers are read as the
 mirrored right-hander, which did not explain the miss.
 
-Limit, enforced below: the camera must stand in front of the hitter, 5-36 degrees
-toward the catcher.
+Limit, enforced below: the camera must stand in front of the hitter, 16-36 degrees
+toward the catcher. Below 16 the lab swings hardly tested it (2 of 55), and 10 of 28
+swings filmed there read torso-first against 1 of 50 above (six hitters, Dec 2026).
 
 Runs on the coach's own device, in tools/upload_history.py or in the web page
 (docs/hip/), and only numbers are uploaded. Needs opencv, numpy, scipy, pandas.
@@ -33,7 +34,7 @@ from scipy.signal import medfilt
 
 from signals import butter_lowpass_filter as _lp, fill_gaps, hand_peak_time
 
-VIEW_DEG = (5.0, 36.0)          # camera, degrees toward the hitter's back (right) side
+VIEW_DEG = (16.0, 36.0)          # camera, degrees toward the hitter's back (right) side
 MAX_POSE_ERR_PX = 6.0
 _TAU = np.arange(-.30, .16, .005)
 TT = np.arange(-.25, .081, .01)              # s from fastest hands
@@ -327,7 +328,7 @@ def plan(trc, cams, counts, handedness=None):
     if left:
         trc = mirror_markers(trc)
     pts = {m: _xyz(trc, m) for m in _B25 if f'{m}_X' in trc.columns}
-    why, best = 'no camera stood in front of the hitter, 5-36 degrees toward the catcher', None
+    why, best = 'no phone stood across the plate, 16-36 degrees toward the catcher', None
     for cam, files in sorted(cams.items()):
         kp = _hitter_keypoints(files['keypoints'])
         cal = _load(files['calib'])
@@ -342,7 +343,7 @@ def plan(trc, cams, counts, handedness=None):
             why = 'the camera position could not be worked out'
             continue
         az = view_angle(trc, pose[1], pose[2], cv2)
-        if VIEW_DEG[0] < az < VIEW_DEG[1] and (best is None or pose[0] < best[1][0]):
+        if VIEW_DEG[0] <= az < VIEW_DEG[1] and (best is None or pose[0] < best[1][0]):
             best = (cam, pose, kp, K, dist, az)
     if best is None:
         raise NotMeasured(why)

@@ -10,7 +10,7 @@ function start(base) {
         const py = await loadPyodide({ indexURL: PYODIDE });
         await py.loadPackage(['numpy', 'scipy', 'pandas', 'opencv-python'], { messageCallback: () => {} });
         for (const f of ['signals.py', 'hip_video.py', 'hip_video_model.npz']) {
-            const r = await fetch(base + f + '?v=2');
+            const r = await fetch(base + f + '?v=3');
             if (!r.ok) throw new Error('missing ' + f);
             py.FS.writeFile('/home/pyodide/' + f, new Uint8Array(await r.arrayBuffer()));
         }
