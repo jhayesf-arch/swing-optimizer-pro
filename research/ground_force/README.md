@@ -17,6 +17,31 @@ Window: 0.45 s before to 0.25 s after the fastest hands. Vertical, in body weigh
 - Phone swings passing the app's force check: 1 of 87 at 10 Hz, 53 at 5 Hz, 87 at 4 Hz.
   Passing is not proof; see sideways force below.
 
+## Joint loads (2 hitters, 17 swings, 5 Nov)
+
+Same phone motion and scaled model twice in OpenSim inverse dynamics: once with each foot's
+measured force and push point (which lands 6 cm from the foot's centre), once from the phone alone.
+Peak moment, typical error; "real" uses 6 Hz motion (10 Hz changes it by 1-8 %).
+
+| | Real | App method, 10 Hz | App method, 5 Hz | Force aimed half-way to the hip |
+|---|---|---|---|---|
+| Lead hip | 171 Nm | 788 % | 213 % | 8 % |
+| Lead knee | 101 Nm | 544 % | 182 % | 10 % |
+| Lead ankle | 81 Nm | 125 % | 5 % | 13 % |
+| Rear hip | 122 Nm | 243 % | 177 % | 8 % |
+| Rear knee | 73 Nm | 225 % | 138 % | 38 % |
+| Rear ankle | 71 Nm | 27 % | 14 % | 12 % |
+
+- What the phone gets right: each foot's share of the weight (r 0.96, 0.10 off) and push
+  point (5 cm lead, 2 cm rear).
+- What breaks it: each foot's sideways push. The feet push against each other (0.71 BW lead,
+  0.28 BW rear), but the app gives both feet the same direction, scaled by their weight share.
+- Aiming each foot's force from its push point half-way toward the hip fixes most of it.
+  Not ready: the half-way factor was picked on these same swings (picked on one hitter, the
+  other is 24 % off), it does not track differences between swings (r 0-0.3 at most joints),
+  and always answering the average lead-hip moment would be just as close.
+- "Real" still uses the phone's joint positions, so it is not a full lab reference.
+
 ## What the app uses
 
 `grf_estimation.peak_vertical_force_bw`: centre of mass from the markers (de Leva fractions),
