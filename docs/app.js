@@ -493,8 +493,9 @@ document.addEventListener('DOMContentLoaded', () => {
         const idHas = m.peak_hip_moment_id_l_Nm > 0 || m.peak_hip_moment_id_r_Nm > 0;
         const dynShown = document.getElementById('dyn-compare')?.style.display !== 'none';
         const joint = document.getElementById('joint-empty');
-        if (joint) joint.classList.toggle('hidden', idHas || dynShown);
-        setSummary('sum-joints', idHas
+        const loadsHidden = (diagnosis.joint_loads_status || {}).code === 'not_validated';
+        if (joint) joint.classList.toggle('hidden', idHas || dynShown || loadsHidden);
+        setSummary('sum-joints', loadsHidden ? '<span class="sum-muted">Hidden for now</span>' : idHas
             ? `<span class="sum-muted">Lead hip</span> <span class="sum-num">${Math.round(m.peak_hip_moment_id_l_Nm)}</span><span class="sum-unit">N·m</span>`
             : dynShown ? '<span class="sum-muted">OpenSim comparison</span>' : '<span class="sum-muted">Needs a .trc file</span>');
 
@@ -1223,7 +1224,21 @@ document.addEventListener('DOMContentLoaded', () => {
     // Rendering
     // -----------------------------------------
     
+    // Joint and muscle loads stay hidden until proven against force plates (see
+    // SHOW_JOINT_LOADS in backend/main.py). Done here as well so reports saved
+    // before that don't show them. Returns a copy; the saved report is untouched.
+    const LOADS_HIDDEN = "Joint and muscle loads are hidden for now. In lab tests against force plates they read much too high, so we're fixing the method and checking it on more hitters first.";
+    function hideLoads(d) {
+        const metrics = { ...(d.metrics || {}) };
+        Object.keys(metrics).forEach(k => {
+            if (/^peak_(ankle|knee|hip)_(moment|force)_id_/.test(k) || k === 'peak_lead_hip_ir_torque_Nm') metrics[k] = 0;
+        });
+        return { ...d, metrics, joint_loads_status: { withheld: true, code: 'not_validated', reason: LOADS_HIDDEN },
+                 opensim_id: null, opensim_id_status: null, opensim_id_magnitudes: null, muscle_loads: null, dynamics_comparison: null };
+    }
+
     function renderDashboard(diagnosis, filename) {
+        diagnosis = hideLoads(diagnosis);
         hideLoading();
         document.getElementById('account-section')?.classList.add('hidden');
         uploadSection.classList.add('hidden');
@@ -1462,7 +1477,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 // The simpler estimate is withheld (or absent). OpenSim's moments,
                 // when they passed their own ground-force check, stand on their own;
                 // otherwise say why there are no joint loads.
-                if (idHeader) idHeader.style.display = '';
+                if (idHeader) idHeader.style.display = jl.code === 'not_validated' ? 'none' : '';
                 idEl.style.display = '';
                 idEl.innerHTML = osTiles ? osTiles.map(([l, v, u]) => createMetric(l, v, u)).join('') : '';
                 const p = document.createElement('p');

@@ -302,3 +302,18 @@ if __name__ == '__main__':
         fn()
         print(f'✓ {fn.__name__}')
     print(f'{len(tests)} passed')
+
+
+def test_joint_and_muscle_loads_are_hidden_until_validated():
+    import main
+    assert main.SHOW_JOINT_LOADS is False
+    d = {'metrics': {'peak_hip_moment_id_l_Nm': 1400.0, 'peak_knee_force_id_r_N': 900.0,
+                     'peak_lead_hip_ir_torque_Nm': 20.0, 'peak_grf_vert_BW': 1.5, 'max_hand_speed_mph': 21.0},
+         'opensim_id_magnitudes': {'hip_moment_l_Nm': 1400.0}, 'opensim_id_status': {'ran': True},
+         'muscle_loads': {'status': 'ok'}, 'dynamics_comparison': {'rows': [1]}, '_foot_loads': {}}
+    main._hide_loads(d)
+    m = d['metrics']
+    assert m['peak_hip_moment_id_l_Nm'] == m['peak_knee_force_id_r_N'] == m['peak_lead_hip_ir_torque_Nm'] == 0.0
+    assert m['peak_grf_vert_BW'] == 1.5 and m['max_hand_speed_mph'] == 21.0      # these were validated or unrelated
+    assert not {'opensim_id_magnitudes', 'opensim_id_status', 'muscle_loads', 'dynamics_comparison', '_foot_loads'} & set(d)
+    assert d['joint_loads_status']['withheld'] and 'hidden for now' in d['joint_loads_status']['reason']

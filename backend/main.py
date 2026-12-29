@@ -87,6 +87,27 @@ DEFAULT_MODEL = ENV_MODEL or os.path.expanduser(
 )
 
 
+# Joint and muscle loads stay hidden until they are proven against force plates.
+# On 17 lab swings the hip and knee moments read 3 to 9 times too high even when the
+# ground-force check could pass, because both feet were given the same sideways
+# direction (research/ground_force). SHOW_JOINT_LOADS=1 turns them on for research.
+SHOW_JOINT_LOADS = os.environ.get('SHOW_JOINT_LOADS') == '1'
+MSG_LOADS_HIDDEN = ("Joint and muscle loads are hidden for now. In lab tests against force plates they read "
+                    "much too high, so we're fixing the method and checking it on more hitters first.")
+
+
+def _hide_loads(diagnosis):
+    """Remove every joint and leg-muscle load from a report and say why."""
+    _withhold_bottom_up(diagnosis, MSG_LOADS_HIDDEN)
+    diagnosis['joint_loads_status']['code'] = 'not_validated'
+    metrics = diagnosis.get('metrics') or {}
+    if 'peak_lead_hip_ir_torque_Nm' in metrics:
+        metrics['peak_lead_hip_ir_torque_Nm'] = 0.0
+    for k in ('opensim_id', 'opensim_id_magnitudes', 'opensim_id_status', 'muscle_loads',
+              'dynamics_comparison', '_foot_loads'):
+        diagnosis.pop(k, None)
+
+
 def _run_id(file_path, model_path, bat_mass_kg, bat_length_m, diagnosis,
             foot_loads=None, body_mass_kg=None, model_uploaded=False, time_range=None,
             handedness=None):
@@ -738,11 +759,14 @@ async def analyze_upload(
             pass
         # Real OpenSim bones for the 3-D view, on the same frames as the skeleton.
         attach_bones(diagnosis, kinematics, model_path, height_m)
-        id_mags = _run_id(file_path, model_path or DEFAULT_MODEL, bat_mass_kg, bat_length_m,
-                          diagnosis, foot_loads=diagnosis.get('_foot_loads'),
-                          body_mass_kg=weight_kg, model_uploaded=bool(model_path),
-                          time_range=_time_range(kinematics), handedness=handedness)
-        _attach_dynamics(diagnosis, id_mags, ref_path, handedness, weight_kg)
+        if SHOW_JOINT_LOADS:
+            id_mags = _run_id(file_path, model_path or DEFAULT_MODEL, bat_mass_kg, bat_length_m,
+                              diagnosis, foot_loads=diagnosis.get('_foot_loads'),
+                              body_mass_kg=weight_kg, model_uploaded=bool(model_path),
+                              time_range=_time_range(kinematics), handedness=handedness)
+            _attach_dynamics(diagnosis, id_mags, ref_path, handedness, weight_kg)
+        else:
+            _hide_loads(diagnosis)
         diagnosis.pop('_rotation', None)   # numpy arrays — not JSON-serialisable
         inputs = dict(height_m=height_m, weight_kg=weight_kg, skill_level=skill_level,
                       bat_mass_kg=bat_mass_kg, bat_length_m=bat_length_m, handedness=handedness)
@@ -860,11 +884,14 @@ async def analyze_batch(
                 ref_path = ref_by_stem.get(stem.lower())
                 if ref_path is None and len(ref_by_stem) == 1 and len(mots) == 1:
                     ref_path = next(iter(ref_by_stem.values()))
-                id_mags = _run_id(mot_path, model_path or DEFAULT_MODEL, bat_mass_kg,
-                                  bat_length_m, diag, foot_loads=diag.get('_foot_loads'),
-                                  body_mass_kg=weight_kg, model_uploaded=bool(model_path),
-                                  time_range=_time_range(kin), handedness=handedness)
-                _attach_dynamics(diag, id_mags, ref_path, handedness, weight_kg)
+                if SHOW_JOINT_LOADS:
+                    id_mags = _run_id(mot_path, model_path or DEFAULT_MODEL, bat_mass_kg,
+                                      bat_length_m, diag, foot_loads=diag.get('_foot_loads'),
+                                      body_mass_kg=weight_kg, model_uploaded=bool(model_path),
+                                      time_range=_time_range(kin), handedness=handedness)
+                    _attach_dynamics(diag, id_mags, ref_path, handedness, weight_kg)
+                else:
+                    _hide_loads(diag)
                 diag.pop('_rotation', None)
 
                 swings.append({

@@ -42,6 +42,30 @@ Peak moment, typical error; "real" uses 6 Hz motion (10 Hz changes it by 1-8 %).
   and always answering the average lead-hip moment would be just as close.
 - "Real" still uses the phone's joint positions, so it is not a full lab reference.
 
+### Checked on hitters it was not tuned on (11 Nov, 6 hitters)
+
+One plate worked fully that day, so one foot per hitter has real forces: the rear foot for five
+hitters (46 swings) and the lead foot for the only left-hander (10 swings). Typical error of the
+peak moment. "Guess" is the other hitters' average per kg.
+
+| | App method | Aim half-way to the hip | Guess |
+|---|---|---|---|
+| Rear hip | 97 % | 9 % | 13 % |
+| Rear knee | 61 % | 18 % | 20 % |
+| Rear ankle | 22 % | 19 % | 17 % |
+| Lead hip (1 hitter) | 215 % | 12 % | 27 % |
+| Lead knee (1 hitter) | 203 % | 15 % | 25 % |
+| Lead ankle (1 hitter) | 25 % | 15 % | 12 % |
+
+- The fix holds up, but beats a plain guess clearly only at the lead hip and knee, on one hitter.
+  One of five rear hips was still less than half its real value.
+- Also tried, none better overall: aiming at the body's centre, the push that keeps leg
+  moments smallest (with and without the phone's total force, balance and smoothing), and
+  the average push pattern of the other hitters.
+- What is left: with the real force on each foot, the push point alone leaves 2-17 %. The
+  sideways push of each foot is still the missing piece, and part of the fix's accuracy is
+  errors cancelling (real weight or real sideways push alone makes the lead hip worse).
+
 ## What the app uses
 
 `grf_estimation.peak_vertical_force_bw`: centre of mass from the markers (de Leva fractions),
