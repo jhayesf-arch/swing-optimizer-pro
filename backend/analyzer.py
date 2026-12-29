@@ -861,13 +861,13 @@ def _build_data_quality(trc_metrics: dict, has_grf: bool = False) -> dict:
     grf_status = {
         'force_plates_used': False,
         'grf_source': (
-            'whole_body_CoM_Newton (F=ma_com from TRC markers) — ~10-15% BW MAE'
+            'whole_body_CoM_Newton (F=ma_com from TRC markers); peak vertical within ~0.10 BW of force plates'
             if has_grf else
             'none — no TRC markers available for CoM estimation'
         ),
         'impact': (
             'CoM-derived GRFs reduce pelvis residuals and improve lower-extremity torque accuracy. '
-            'Vertical GRF validated within ~5% of Welch 1995 (123% BW reference).'
+            'Peak vertical force checked on 74 swings from 8 hitters. Sideways force has not been validated.'
             if has_grf else
             'Lower-extremity joint torques (knee, ankle) are less accurate without GRFs. '
             'Upper-body torques (shoulder, elbow, lumbar) are less GRF-dependent and more reliable.'
@@ -3011,9 +3011,11 @@ class RefinedHittingOptimizer:
                         for a in 'XYZ'
                     }, index=trc_data.index)
                     trc_data = pd.concat([trc_data, mid], axis=1)
-                from grf_estimation import estimate_grf, grf_summary
+                from grf_estimation import estimate_grf, grf_summary, peak_vertical_force_bw
                 grf_result = estimate_grf(trc_data, body_mass_kg=self.body_mass_kg)
-                grf_data = grf_summary(grf_result, self.body_mass_kg)
+                _filled = fill_gaps(trc_data)
+                grf_data = grf_summary(grf_result, self.body_mass_kg,
+                                       peak_vertical_force_bw(_filled, hand_peak_time(_filled)))
             except Exception as _e:
                 # Silent failure was hiding real bugs (the trapz removal in NumPy 2
                 # took this out for a full session before anyone noticed). Log so the

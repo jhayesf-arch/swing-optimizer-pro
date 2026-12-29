@@ -25,6 +25,7 @@ Reference:
 """
 import numpy as np
 import pandas as pd
+from typing import Optional
 
 try:
     from scipy.signal import butter, filtfilt, savgol_filter
@@ -194,19 +195,44 @@ def estimate_grf(trc_df: pd.DataFrame, body_mass_kg: float,
     }
 
 
-def grf_summary(grf_result: dict, body_mass_kg: float) -> dict:
-    """Scalar summary suitable for API response."""
+# Peak vertical force was checked against the Cal Poly MBL force plates on 74 swings
+# from 8 hitters (Nov 2026; research/ground_force). At 5 Hz the peak is typically
+# within 0.10 body weights (80 % within 0.21) and unbiased; at 10 Hz it read 0.44
+# too high. Searched only around the swing, as it was tested.
+PEAK_FORCE_CUTOFF_HZ = 5.0
+PEAK_FORCE_WINDOW_S = (-0.45, 0.25)      # from the fastest hands
+
+
+def peak_vertical_force_bw(trc_df: pd.DataFrame, hands_time_s: float) -> Optional[float]:
+    """Peak vertical ground force during the swing, in body weights, or None."""
+    time = trc_df['Time'].values.astype(float)
+    if hands_time_s is None or not HAS_SCIPY or len(time) < 30:
+        return None
+    dt = float(np.median(np.diff(time)))
+    lo, hi = hands_time_s + PEAK_FORCE_WINDOW_S[0], hands_time_s + PEAK_FORCE_WINDOW_S[1]
+    # The filter needs motion on both sides of what is read from it.
+    if lo - time[0] < 0.1 or time[-1] - hi < 0.1:
+        return None
+    b, a = butter(4, PEAK_FORCE_CUTOFF_HZ * 2 * dt, btype='low')
+    y = filtfilt(b, a, compute_com(trc_df)[:, 1])
+    force = 1.0 + np.gradient(np.gradient(y, dt), dt) / 9.81
+    inside = (time >= lo) & (time <= hi)
+    return float(force[inside].max())
+
+
+def grf_summary(grf_result: dict, body_mass_kg: float, peak_bw: Optional[float] = None) -> dict:
+    """Scalar summary suitable for API response. peak_bw: peak_vertical_force_bw()."""
     g = 9.81
     bw = body_mass_kg * g
     return {
-        'peak_grf_vert_N':   round(grf_result['peak_grf_vert_N'], 1),
-        'peak_grf_vert_BW':  round(grf_result['peak_grf_vert_BW'], 3),
+        'peak_grf_vert_N':   round(peak_bw * bw, 1) if peak_bw else 0.0,
+        'peak_grf_vert_BW':  round(peak_bw, 3) if peak_bw else 0.0,
         'peak_grf_ap_N':     round(float(np.max(np.abs(grf_result['grf_ap']))), 1),
         'peak_grf_ml_N':     round(float(np.max(np.abs(grf_result['grf_ml']))), 1),
         'impulse_Ns':        round(grf_result['impulse_Ns'], 1),
         'method': 'whole_body_CoM_Newton (F=ma_com)',
-        'expected_accuracy': 'vertical ~10-15% BW MAE vs force plate (Fluit et al. 2014)',
-        'opencap_reference': 'OpenCap dynamic simulation: 6.2% BW MAE (Uhlrich et al. 2023)',
+        'expected_accuracy': 'peak vertical typically within 0.10 BW of force plates (74 swings, 8 hitters)',
+        'sideways_validated': False,
     }
 
 

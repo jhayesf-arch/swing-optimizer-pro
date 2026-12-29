@@ -172,12 +172,13 @@ METRIC_EVIDENCE = {
         'Momentum change the hands absorb through the deceleration window. Less '
         'sensitive to the filter smoothing than the peak force above.'),
     'peak_grf_vert_N': (
-        B, 'Fluit et al. 2014; whole-body CoM Newton',
-        'Vertical GRF from CoM acceleration. ~10-15% BW vertical MAE vs force '
-        'plate. Requires a .trc for the segment CoM computation.'),
+        B, 'Cal Poly Motion Biomechanics Lab force plates, 74 swings, 8 hitters',
+        'Peak vertical force from how the whole body speeds up and slows down. Typically '
+        'within 0.10 body weights of the lab force plates.'),
     'peak_grf_vert_BW': (
-        B, 'Fluit et al. 2014; Welch 1995 reference ~123% BW',
-        'Vertical GRF as fraction of body weight; the form the literature reports.'),
+        B, 'Cal Poly Motion Biomechanics Lab force plates, 74 swings, 8 hitters',
+        'An estimate from the phone motion, both feet together. Typically within 0.10 body '
+        'weights of the lab force plates. Not part of any score.'),
     'peak_grf_ap_N': (
         B, 'Fluit et al. 2014; whole-body CoM Newton',
         'Fore-aft GRF from CoM acceleration.'),

@@ -644,7 +644,7 @@ document.addEventListener('DOMContentLoaded', () => {
             m.x_factor_stretch_deg > 0 && ['X-Factor Stretch', m.x_factor_stretch_deg.toFixed(1), '°'],
             m.pelvis_decel_rate_deg_s2 > 0 && ['Pelvis Decel Rate', (m.pelvis_decel_rate_deg_s2 / 1000).toFixed(1), 'k°/s²'],
             m.peak_lead_hip_ir_torque_Nm > 0 && ['Lead Hip IR Torque', m.peak_lead_hip_ir_torque_Nm.toFixed(1), 'N·m'],
-            m.peak_grf_vert_BW > 0 && ['Peak Vertical GRF', (m.peak_grf_vert_BW * 100).toFixed(0), '% BW'],
+            m.peak_grf_vert_BW > 0 && ['Peak Vertical Force (est)', m.peak_grf_vert_BW.toFixed(2), '× body weight'],
             m.peak_contact_force_N > 0 && ['Contact Force (est)', m.peak_contact_force_N.toFixed(0), 'N'],
         ]);
 
@@ -699,8 +699,7 @@ document.addEventListener('DOMContentLoaded', () => {
             m.time_to_contact_s > 0 && ['Time to Contact', (m.time_to_contact_s * 1000).toFixed(0), 'ms'],
             ['Peak Hip Power (rough)', num(m.peak_hip_power_W, 0), 'W'],
             ['Total Chain KE (rough)', num(m.total_energy_transfer_J, 0), 'J'],
-            grf.peak_grf_vert_BW && ['Peak GRF Vertical', (grf.peak_grf_vert_BW * 100).toFixed(0), '% BW'],
-            grf.peak_grf_ap_N && ['Peak GRF Ant-Post', num(grf.peak_grf_ap_N, 0), 'N'],
+            grf.peak_grf_vert_BW && ['Peak Vertical Force (est)', grf.peak_grf_vert_BW.toFixed(2), '× body weight'],
         ]);
 
         const html = `
@@ -1415,8 +1414,7 @@ document.addEventListener('DOMContentLoaded', () => {
             ${createMetric('Torso KE', (m.torso_ke_J || 0).toFixed(1), 'J', false, 'torso_ke_J')}
             ${createMetric('Arm KE', (m.arm_ke_J || 0).toFixed(1), 'J', false, 'arm_ke_J')}
             ${createMetric('Bat KE', (m.bat_ke_J || 0).toFixed(1), 'J', false, 'bat_ke_J')}
-            ${grf.peak_grf_vert_BW ? createMetric('Peak GRF Vert', (grf.peak_grf_vert_BW * 100).toFixed(0), '% BW') : ''}
-            ${grf.peak_grf_ap_N ? createMetric('Peak GRF AP', grf.peak_grf_ap_N.toFixed(0), 'N') : ''}
+            ${grf.peak_grf_vert_BW ? createMetric('Peak Vertical Force (est)', grf.peak_grf_vert_BW.toFixed(2), '× body weight', false, 'peak_grf_vert_BW') : ''}
         `;
 
         // ---- PELVIS & LOWER HALF ----
@@ -1445,7 +1443,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 ${m.x_factor_stretch_deg > 0 ? createMetric('X-Factor Stretch', m.x_factor_stretch_deg.toFixed(1), '°', false, 'x_factor_stretch_deg') : ''}
                 ${m.pelvis_decel_rate_deg_s2 > 0 ? createMetric('Pelvis Decel Rate', (m.pelvis_decel_rate_deg_s2 / 1000).toFixed(1), 'k°/s²', false, 'pelvis_decel_rate_deg_s2') : ''}
                 ${m.peak_lead_hip_ir_torque_Nm > 0 ? createMetric('Lead Hip IR Torque', m.peak_lead_hip_ir_torque_Nm.toFixed(1), 'N·m', false, 'peak_lead_hip_ir_torque_Nm') : ''}
-                ${m.peak_grf_vert_BW > 0 ? createMetric('Peak Vertical GRF', (m.peak_grf_vert_BW * 100).toFixed(0), '% BW', false, 'peak_grf_vert_BW') : ''}
+                ${m.peak_grf_vert_BW > 0 ? createMetric('Peak Vertical Force (est)', m.peak_grf_vert_BW.toFixed(2), '× body weight', false, 'peak_grf_vert_BW') : ''}
                 ${m.peak_contact_force_N > 0 ? createMetric('Contact Force (est)', m.peak_contact_force_N.toFixed(0), 'N', false, 'peak_contact_force_N') : ''}
             `;
         }

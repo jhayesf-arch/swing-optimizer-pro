@@ -17,6 +17,12 @@ Window: 0.45 s before to 0.25 s after the fastest hands. Vertical, in body weigh
 - Phone swings passing the app's force check: 1 of 87 at 10 Hz, 53 at 5 Hz, 87 at 4 Hz.
   Passing is not proof: sideways force has not been validated.
 
+## What the app uses
+
+`grf_estimation.peak_vertical_force_bw`: centre of mass from the markers (de Leva fractions),
+5 Hz, same window. Peak force through full reports on 75 swings: typically 0.095 BW from the
+plates, bias -0.01, 80 % within 0.21. The number it replaced (10 Hz) read 0.44 too high.
+
 ## Reading the plates (`anb.py`)
 
 Cortex `.anb` files: 32 channels (4 plates x XAB, YBD, YAC, XDC, ZA-ZD), 150 Hz, volts.
