@@ -15,7 +15,7 @@ Window: 0.45 s before to 0.25 s after the fastest hands. Vertical, in body weigh
 - The physics clean-up (nearest path whose force stays within 0-3 BW and changes smoothly,
   `methods.physics`) moved the body 1.4 cm and did no better than a lower cut-off.
 - Phone swings passing the app's force check: 1 of 87 at 10 Hz, 53 at 5 Hz, 87 at 4 Hz.
-  Passing is not proof: sideways force has not been validated.
+  Passing is not proof; see sideways force below.
 
 ## What the app uses
 
@@ -23,12 +23,23 @@ Window: 0.45 s before to 0.25 s after the fastest hands. Vertical, in body weigh
 5 Hz, same window. Peak force through full reports on 75 swings: typically 0.095 BW from the
 plates, bias -0.01, 80 % within 0.21. The number it replaced (10 Hz) read 0.44 too high.
 
+## Sideways force (2 hitters, 17 swings, 5 Nov)
+
+The plates peak at 0.67 BW. At 4 Hz the phone's peak is typically within 0.03 and 0.12 BW for
+the two hitters, and follows the plates along the stride direction (r 0.91 and 0.96). At 10 Hz
+it read 1.37 BW. Two hitters is too few to put this in the app.
+
 ## Reading the plates (`anb.py`)
 
 Cortex `.anb` files: 32 channels (4 plates x XAB, YBD, YAC, XDC, ZA-ZD), 150 Hz, volts.
 - Zero: the level each plate returns to when nobody is on it, per day (load lowers Z).
 - Scale: quiet standing = body weight. Seven hitters gave 10.4-11.3 kg/V on 11 Nov.
-- 11 Nov: three of plate 2's four sideways channels recorded nothing, so sideways force
-  is only available for 5 Nov, and its scale needs the plates' calibration file.
+- `plates.py` turns volts into newtons with the plate matrices in the session's Cortex `.cal`
+  file. A static trial reads 81.5 kg for an 81 kg hitter, and each foot's push point falls
+  under that foot's markers.
+- The sideways sensors are in a different order in the `.anb` file than the calibration
+  expects. Read as filed, sideways force is about five times too small.
+- 11 Nov: three of plate 2's four sideways channels recorded nothing, so sideways force is
+  only available for 5 Nov (2 hitters, 17 swings).
 - One hitter is left out: their standing weight read about a third low, so part of the
   load was probably off the plates.
