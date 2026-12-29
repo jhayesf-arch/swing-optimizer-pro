@@ -1,0 +1,28 @@
+# Ground force from phone swings, checked against force plates
+
+74 swings, 8 hitters, filmed with OpenCap on the lab's force plates (Nov 2026).
+Each phone swing's centre of mass comes from its scaled OpenSim model; force = m(a + g).
+Window: 0.45 s before to 0.25 s after the fastest hands. Vertical, in body weights (BW).
+
+| Method | Typical error | Peak error | Peak bias | Hitter-to-hitter r of peak | Impossible force |
+|---|---|---|---|---|---|
+| 10 Hz low-pass (what the app uses) | 0.41 | 0.57 | +0.57 | 0.77 | 35 % |
+| 5 Hz low-pass | 0.17 | 0.13 | -0.08 | 0.89 | 0 % |
+| Physics clean-up, best setting | 0.17 | 0.14 | -0.06 | 0.88 | 0 % |
+| Cut-off picked without the tested hitter (4 or 5 Hz) | 0.19 | 0.20 | -0.18 | 0.84 | 0 % |
+| Always one body weight | 0.24 | 0.58 | -0.58 | - | 0 % |
+
+- The physics clean-up (nearest path whose force stays within 0-3 BW and changes smoothly,
+  `methods.physics`) moved the body 1.4 cm and did no better than a lower cut-off.
+- Phone swings passing the app's force check: 1 of 87 at 10 Hz, 53 at 5 Hz, 87 at 4 Hz.
+  Passing is not proof: sideways force has not been validated.
+
+## Reading the plates (`anb.py`)
+
+Cortex `.anb` files: 32 channels (4 plates x XAB, YBD, YAC, XDC, ZA-ZD), 150 Hz, volts.
+- Zero: the level each plate returns to when nobody is on it, per day (load lowers Z).
+- Scale: quiet standing = body weight. Seven hitters gave 10.4-11.3 kg/V on 11 Nov.
+- 11 Nov: three of plate 2's four sideways channels recorded nothing, so sideways force
+  is only available for 5 Nov, and its scale needs the plates' calibration file.
+- One hitter is left out: their standing weight read about a third low, so part of the
+  load was probably off the plates.
