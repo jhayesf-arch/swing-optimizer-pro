@@ -30,6 +30,11 @@ only on Driveline, then run on our OpenCap swings with lab truth (61 swings, 8 h
 - The hitter with the longest hip turn: lab 114 ms, video 19, body model 111, both 84.
 - It does not need a camera angle: 11 ms typical on 6 swings the video method could not use.
 - The 30 % mix was chosen after seeing these results.
+- **Not shown to beat the video method.** Mean error per hitter: body model 20 ms, video 28;
+  difference 8 ms, 95 % interval -11 to +31, better on 4 of 8 hitters. The gain is one hitter:
+  without the one with the longest hip turn the two are level (body model 2 ms worse), and the
+  video method orders the hitters just as well (r 0.85).
+- What it does show is that hip timing can be read about as well with no usable camera angle.
 
 ## Each foot's sideways push
 
